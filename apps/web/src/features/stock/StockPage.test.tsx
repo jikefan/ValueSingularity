@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ScoreRing } from '../../components/ui/ScoreRing'
@@ -3278,5 +3278,79 @@ describe('StockPage', () => {
     fireEvent.click(screen.getByRole('tab', { name: '投资决策' }))
     expect(await screen.findByText('免费规则校验可用')).toBeInTheDocument()
     expect(screen.queryByText('纯规则零额度可用')).not.toBeInTheDocument()
+  })
+
+  it('displays live quote freshness badge, valuation change_pct, fast refreshQuote, and separate force full sync', async () => {
+    const snapshotUrls: string[] = []
+    const syncUrls: string[] = []
+
+    const liveSnapshot: StockSnapshotPayload = {
+      ...SAMPLE_SNAPSHOT,
+      quote_status: 'live',
+      quote_updated_at: '2026-11-20T02:20:10Z',
+      quote_source: 'tencent',
+      valuation: {
+        ...SAMPLE_SNAPSHOT.valuation,
+        close: 1536.0,
+        change_pct: 1.05,
+      },
+    }
+    const refreshedLiveSnapshot: StockSnapshotPayload = {
+      ...liveSnapshot,
+      quote_updated_at: '2026-11-20T02:21:00Z',
+      valuation: {
+        ...liveSnapshot.valuation,
+        close: 1542.5,
+        change_pct: 1.48,
+      },
+    }
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const request = asRequest(input)
+      const url = new URL(request.url)
+      if (url.pathname === '/api/auth/refresh') {
+        return Promise.resolve(jsonResponse({ detail: '未登录' }, 401))
+      }
+      if (url.pathname === '/api/stocks/600519') {
+        return Promise.resolve(jsonResponse(SAMPLE_STOCK, 200))
+      }
+      if (url.pathname === '/api/stocks/600519/snapshot') {
+        snapshotUrls.push(`${url.pathname}${url.search}`)
+        if (url.searchParams.get('refresh_quote') === 'true') {
+          return Promise.resolve(jsonResponse(refreshedLiveSnapshot, 200))
+        }
+        return Promise.resolve(jsonResponse(liveSnapshot, 200))
+      }
+      if (
+        url.pathname === '/api/stocks/600519/sync' &&
+        url.searchParams.get('force') === 'true' &&
+        request.method === 'POST'
+      ) {
+        syncUrls.push(`${url.pathname}${url.search}`)
+        return Promise.resolve(jsonResponse(refreshedLiveSnapshot, 200))
+      }
+      return Promise.resolve(jsonResponse({ detail: `Unhandled ${url.pathname}` }, 500))
+    })
+
+    renderStockPage('/stock/600519')
+
+    expect(await screen.findByText('盘中实时 10:20:10')).toBeInTheDocument()
+    expect(snapshotUrls[0]).toBe('/api/stocks/600519/snapshot')
+    const ribbon = screen.getByLabelText('核心定量速览')
+    expect(within(ribbon).getByText('1,536.00')).toBeInTheDocument()
+    const initialChange = within(ribbon).getByText('+1.05%')
+    expect(initialChange).toHaveClass('up')
+
+    fireEvent.click(screen.getByRole('button', { name: '刷新行情' }))
+    expect(await screen.findByText('盘中实时 10:21:00')).toBeInTheDocument()
+    expect(within(ribbon).getByText('1,542.50')).toBeInTheDocument()
+    expect(within(ribbon).getByText('+1.48%')).toHaveClass('up')
+    expect(snapshotUrls).toContain('/api/stocks/600519/snapshot?refresh_quote=true')
+    expect(syncUrls).toHaveLength(0)
+
+    fireEvent.click(screen.getByRole('button', { name: '重算财报' }))
+    await waitFor(() => {
+      expect(syncUrls).toContain('/api/stocks/600519/sync?force=true')
+    })
   })
 })

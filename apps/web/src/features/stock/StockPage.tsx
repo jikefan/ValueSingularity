@@ -2,14 +2,20 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { Card } from '../../components/ui/Card'
+import { FreshnessBadge } from '../../components/ui/FreshnessBadge'
 import { GlossaryLabel, InfoHint } from '../../components/ui/InfoHint'
 import { EmptyBlock, ErrorBlock, LoadingBlock } from '../../components/ui/StateBlock'
 import { Tag } from '../../components/ui/Tag'
 import { ApiError, api } from '../../lib/api'
 import { useAuth } from '../../lib/authContext'
-import { formatNum, formatPct, formatSignedPct, formatStockName } from '../../lib/format'
+import { chgClass, formatNum, formatPct, formatSignedPct, formatStockName } from '../../lib/format'
 import { queryKeys } from '../../lib/queryKeys'
-import { useStockScreener, useStockSnapshot } from '../../lib/useStockAnalysis'
+import {
+  useForceSyncStockSnapshot,
+  useRefreshStockQuote,
+  useStockScreener,
+  useStockSnapshot,
+} from '../../lib/useStockAnalysis'
 import { useAddWatchlist, useRemoveWatchlist, useWatchlist } from '../../lib/useWatchlist'
 import { useViewMode } from '../../lib/viewMode'
 import type { StockDetail, StockScreenerItem, StockSnapshotPayload } from '../../types/api'
@@ -173,6 +179,8 @@ function StockPageContent({ code }: { code: string }) {
     enabled: Boolean(stock),
     snapshotAvailableHint: stock?.snapshot_available,
   })
+  const { refresh: refreshQuote, isRefreshing: isRefreshingQuote } = useRefreshStockQuote(code)
+  const forceSyncMutation = useForceSyncStockSnapshot(code)
   const watchlistQuery = useWatchlist(Boolean(user))
   const addWatchlistMutation = useAddWatchlist()
   const removeWatchlistMutation = useRemoveWatchlist()
@@ -413,6 +421,15 @@ function StockPageContent({ code }: { code: string }) {
               {forensicsBadgeMeta ? (
                 <span className={forensicsBadgeMeta.badgeClass}>{forensicsBadgeMeta.label}</span>
               ) : null}
+              {snapshot ? (
+                <FreshnessBadge
+                  status={snapshot.quote_status}
+                  asOf={snapshot.as_of}
+                  updatedAt={snapshot.quote_updated_at}
+                  onRefresh={() => refreshQuote()}
+                  isRefreshing={isRefreshingQuote}
+                />
+              ) : null}
             </div>
             <div className="small muted">
               {snapshot
@@ -428,9 +445,20 @@ function StockPageContent({ code }: { code: string }) {
           <div className="stack stock-header-actions" style={{ gap: 8 }}>
             <div className="row stock-header-action-row" style={{ gap: 8, flexWrap: 'wrap' }}>
               {snapshot ? (
-                <button type="button" className="btn-ghost" onClick={handleExportMarkdown}>
-                  导出研报 (.md)
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    disabled={forceSyncMutation.isPending}
+                    onClick={() => forceSyncMutation.mutate()}
+                    title="重新拉取全量财报并重算估值与排雷指标（约需 5–8 秒）"
+                  >
+                    {forceSyncMutation.isPending ? '重算财报中...' : '重算财报'}
+                  </button>
+                  <button type="button" className="btn-ghost" onClick={handleExportMarkdown}>
+                    导出研报 (.md)
+                  </button>
+                </>
               ) : null}
 
               {exportedNotice ? (
@@ -577,8 +605,20 @@ function StockPageContent({ code }: { code: string }) {
                 <div className="metric-value tnum" style={{ fontSize: 18 }}>
                   {`${formatPct(snapshot.moat.roe_5y_avg_pct, 2)} / ${formatPct(divYieldPct, 2)}`}
                 </div>
-                <div className="metric-sub">
-                  {`收盘价 ${formatNum(snapshot.valuation.close, 2)}`}
+                <div
+                  className="metric-sub row"
+                  style={{ justifyContent: 'flex-start', gap: 6, flexWrap: 'wrap' }}
+                >
+                  <span>
+                    {snapshot.quote_status === 'live' ? '实时价' : '收盘价'}{' '}
+                    <span className="tnum">{formatNum(snapshot.valuation.close, 2)}</span>
+                  </span>
+                  {snapshot.valuation.change_pct !== null &&
+                  snapshot.valuation.change_pct !== undefined ? (
+                    <span className={`tnum ${chgClass(snapshot.valuation.change_pct)}`}>
+                      {formatSignedPct(snapshot.valuation.change_pct, 2)}
+                    </span>
+                  ) : null}
                 </div>
               </div>
 

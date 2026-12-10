@@ -53,6 +53,68 @@ def _classify_temperature(score: float) -> TemperatureLevel:
     return TemperatureLevel.HOT
 
 
+def compute_quantile_anchors(values: Sequence[float], points: int = 11) -> list[float] | None:
+    """Return evenly spaced P0..P100 linear quantile anchors for positive finite values."""
+    if points < 2:
+        return None
+    valid = sorted(float(v) for v in values if math.isfinite(v) and v > 0)
+    if not valid:
+        return None
+    last_idx = len(valid) - 1
+    anchors: list[float] = []
+    for i in range(points):
+        pos = (i / (points - 1)) * last_idx
+        lo = math.floor(pos)
+        hi = min(last_idx, lo + 1)
+        frac = pos - lo
+        val = valid[lo] + frac * (valid[hi] - valid[lo])
+        anchors.append(round(val, 4))
+    return anchors
+
+
+def interpolate_percentile_from_quantiles(
+    anchors: Sequence[float],
+    target: float,
+) -> float | None:
+    """Interpolate a [0, 100] percentile rank from evenly spaced quantile anchors."""
+    if not anchors or not math.isfinite(target):
+        return None
+    if any(not math.isfinite(a) for a in anchors):
+        return None
+    if len(anchors) == 1:
+        if target < anchors[0]:
+            return 0.0
+        if target > anchors[0]:
+            return 100.0
+        return 50.0
+    if target <= anchors[0]:
+        return 0.0
+    if target >= anchors[-1]:
+        return 100.0
+
+    n = len(anchors)
+    step = 100.0 / (n - 1)
+    for i in range(n - 1):
+        lo = anchors[i]
+        hi = anchors[i + 1]
+        if target <= hi:
+            pct = (i + 0.5) * step if hi <= lo else (i + (target - lo) / (hi - lo)) * step
+            return round(max(0.0, min(100.0, pct)), 1)
+    return 100.0
+
+
+def score_market_temperature(
+    pe_percentile: float,
+    equity_bond_spread: float,
+) -> tuple[float, TemperatureLevel, str]:
+    """Compute temperature score [0, 100], bucket, and comment from percentile and spread."""
+    # Map spread [-1%, +4%] onto [100, 0] heat so negative spread raises market temperature.
+    spread_heat = max(0.0, min(100.0, ((4.0 - equity_bond_spread) / 5.0) * 100.0))
+    score = round(max(0.0, min(100.0, 0.70 * pe_percentile + 0.30 * spread_heat)), 1)
+    level = _classify_temperature(score)
+    return score, level, _LEVEL_COMMENTS[level]
+
+
 def compute_market_temperature(
     as_of: date,
     history: Sequence[MacroRateRow],
@@ -95,10 +157,8 @@ def compute_market_temperature(
         1,
     )
 
-    # Map spread [-1%, +4%] onto [100, 0] heat so negative spread raises market temperature.
-    spread_heat = max(0.0, min(100.0, ((4.0 - equity_bond_spread) / 5.0) * 100.0))
-    score = round(max(0.0, min(100.0, 0.70 * pe_percentile + 0.30 * spread_heat)), 1)
-    level = _classify_temperature(score)
+    score, level, comment = score_market_temperature(pe_percentile, equity_bond_spread)
+    pe_quantiles_10y = compute_quantile_anchors(pe_values)
 
     return MarketTemperature(
         score=score,
@@ -107,7 +167,8 @@ def compute_market_temperature(
         pe_percentile=pe_percentile,
         bond_yield=round(latest.cn_10y_bond_yield, 2),
         equity_bond_spread=equity_bond_spread,
-        comment=_LEVEL_COMMENTS[level],
+        comment=comment,
+        pe_quantiles_10y=pe_quantiles_10y,
     )
 
 

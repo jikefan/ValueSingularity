@@ -44,6 +44,7 @@ def snapshot_to_screener_item(snapshot: StockSnapshotPayload) -> StockScreenerIt
         industry_sw1=snapshot.industry_sw1,
         as_of=snapshot.as_of,
         close=val.close if val.close is not None else pm.close,
+        change_pct=val.change_pct if val.change_pct is not None else pm.change_pct,
         total_mv_yuan=val.total_mv_yuan if val.total_mv_yuan is not None else pm.total_mv_yuan,
         pe_ttm=val.pe_ttm if val.pe_ttm is not None else pm.pe_ttm,
         pe_percentile_10y=(

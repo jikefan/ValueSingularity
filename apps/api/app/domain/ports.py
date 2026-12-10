@@ -22,8 +22,10 @@ from app.domain.models import (
     JournalCreate,
     JournalEntryItem,
     JournalTimeCapsule,
+    LiveQuote,
     MacroRateRow,
     MarketFeedBundle,
+    MarketLiveQuotesBundle,
     MarketOverview,
     MdaDiffHighlight,
     MdaMetricShift,
@@ -149,6 +151,28 @@ class StockSnapshotRepository(Protocol):
 
     async def save_snapshot(self, snapshot: StockSnapshotPayload) -> None:
         """Idempotently persist a precomputed stock snapshot."""
+        ...
+
+    async def get_summary_epoch(self) -> int:
+        """Return the current process-local summary cache epoch."""
+        ...
+
+
+class LiveQuoteFeedPort(Protocol):
+    async def get_stock_quotes(
+        self, codes: Sequence[str], *, force_refresh: bool = False
+    ) -> dict[str, LiveQuote]:
+        """Fetch live quotes for the requested 6-digit stock codes."""
+        ...
+
+    async def get_cached_market_quotes(self) -> tuple[int, dict[str, LiveQuote]]:
+        """Return (quote_epoch, cached_quotes_by_code) from the in-memory market quote store."""
+        ...
+
+    async def get_market_live_bundle(
+        self, *, force_refresh: bool = False
+    ) -> MarketLiveQuotesBundle | None:
+        """Fetch live market indices, style benchmarks, and gold quotes."""
         ...
 
 

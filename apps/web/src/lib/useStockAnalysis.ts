@@ -1,6 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { StockScreenerFilters } from '../types/api'
 import { ApiError, api } from './api'
+import { getRealtimeRefetchInterval } from './marketClock'
 import { queryKeys } from './queryKeys'
 
 export type { StockScreenerFilters }
@@ -68,6 +69,7 @@ export function useStockSnapshot(
       }
     },
     enabled: enabled && STOCK_CODE_RE.test(code),
+    refetchInterval: () => getRealtimeRefetchInterval(20_000),
   })
 }
 
@@ -77,6 +79,7 @@ export function useStockCompare(codes: readonly string[]) {
     queryKey: queryKeys.stocks.compare(normalized),
     queryFn: ({ signal }) => api.compareStocks(normalized, signal),
     enabled: normalized.length > 0,
+    refetchInterval: () => getRealtimeRefetchInterval(30_000),
   })
 }
 
@@ -86,7 +89,22 @@ export function useStockScreener(filters: StockScreenerFilters = {}, enabled = t
     queryFn: ({ signal }) => api.getStockScreener(filters, signal),
     enabled,
     placeholderData: keepPreviousData,
+    refetchInterval: () => getRealtimeRefetchInterval(60_000),
   })
+}
+
+export function useRefreshStockQuote(code: string) {
+  const queryClient = useQueryClient()
+  const mutation = useMutation({
+    mutationFn: () => api.getStockSnapshot(code, undefined, { refreshQuote: true }),
+    onSuccess: (fresh) => {
+      queryClient.setQueryData(queryKeys.stocks.snapshot(code), fresh)
+    },
+  })
+  return {
+    refresh: () => mutation.mutate(),
+    isRefreshing: mutation.isPending,
+  }
 }
 
 export function useForceSyncStockSnapshot(code: string) {

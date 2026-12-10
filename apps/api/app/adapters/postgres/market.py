@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
+from typing import cast
 
 from sqlalchemy import String, all_, bindparam, case, func, literal, or_, select, update
 from sqlalchemy.dialects.postgresql import ARRAY
@@ -15,7 +16,7 @@ from app.db.models import MarketSnapshot, StockMeta, StockSnapshot
 from app.db.models import WatchlistItem as WatchlistRow
 from app.db.session import DatabaseUnavailableError
 from app.domain.errors import MarketSnapshotUnavailableError
-from app.domain.models import MarketOverview, StockDetail, StockMetaRecord
+from app.domain.models import MarketOverview, StockDetail, StockExchange, StockMetaRecord
 
 _STOCK_META_BATCH_SIZE = 1000
 
@@ -85,6 +86,10 @@ class PostgresMarketRepository:
         except Exception:
             await self._session.rollback()
             raise
+
+    async def release_read_transaction(self) -> None:
+        if self._session.in_transaction():
+            await self._session.rollback()
 
 
 class PostgresStockMetaRepository:
@@ -296,3 +301,19 @@ class PostgresStockMetaRepository:
             return list((await self._session.scalars(stmt)).all())
         except SQLAlchemyError as exc:
             raise DatabaseUnavailableError(exc.__class__.__name__) from exc
+
+    async def list_active_code_exchanges(self) -> list[tuple[str, StockExchange]]:
+        stmt = (
+            select(StockMeta.code, StockMeta.exchange)
+            .where(StockMeta.is_active.is_(True))
+            .order_by(StockMeta.code.asc())
+        )
+        try:
+            rows = (await self._session.execute(stmt)).all()
+        except SQLAlchemyError as exc:
+            raise DatabaseUnavailableError(exc.__class__.__name__) from exc
+        return [
+            (code, cast(StockExchange, exchange))
+            for code, exchange in rows
+            if exchange in {"SH", "SZ", "BJ"}
+        ]

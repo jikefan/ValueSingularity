@@ -10,9 +10,13 @@ router = APIRouter(tags=["market"])
 
 
 @router.get("/market/overview", response_model=MarketOverview)
-async def market_overview(service: MarketServiceDep) -> MarketOverview:
+async def market_overview(
+    service: MarketServiceDep,
+    realtime: bool = True,
+    refresh_quote: bool = False,
+) -> MarketOverview:
     try:
-        return await service.overview()
+        return await service.overview(realtime=realtime, refresh_quote=refresh_quote)
     except MarketSnapshotUnavailableError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -26,9 +30,12 @@ async def market_overview(service: MarketServiceDep) -> MarketOverview:
 
 
 @router.get("/market/discovery", response_model=MarketDiscoveryResponse)
-async def market_discovery(service: MarketServiceDep) -> MarketDiscoveryResponse:
+async def market_discovery(
+    service: MarketServiceDep,
+    realtime: bool = True,
+) -> MarketDiscoveryResponse:
     try:
-        return await service.discovery()
+        return await service.discovery(realtime=realtime)
     except MarketSnapshotUnavailableError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

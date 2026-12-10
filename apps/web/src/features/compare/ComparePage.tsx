@@ -2,17 +2,20 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Card } from '../../components/ui/Card'
+import { FreshnessBadge } from '../../components/ui/FreshnessBadge'
 import { GlossaryLabel } from '../../components/ui/InfoHint'
 import { EmptyBlock, ErrorBlock, LoadingBlock } from '../../components/ui/StateBlock'
 import { Tag } from '../../components/ui/Tag'
 import { api } from '../../lib/api'
 import { formatStockName } from '../../lib/format'
+import { isAShareTradingNow } from '../../lib/marketClock'
 import { queryKeys } from '../../lib/queryKeys'
 import {
   normalizeCompareCodes,
   useStockCompare,
   useStockScreener,
 } from '../../lib/useStockAnalysis'
+import type { QuoteFreshnessMode } from '../../types/api'
 import {
   COMPARE_METRIC_ROWS,
   COMPARE_PRESETS,
@@ -215,6 +218,25 @@ export function ComparePage() {
       new Map(COMPARE_METRIC_ROWS.map((row) => [row.key, computeRowBestCodes(row, compareItems)])),
     [compareItems],
   )
+  const compareFreshness = useMemo<{
+    status: QuoteFreshnessMode
+    asOf: string | null
+    liveCount: number
+  }>(() => {
+    const synced = compareItems.filter((item) => item.snapshot_available && item.metrics)
+    const liveCount = synced.filter(
+      (item) => item.metrics?.change_pct !== null && item.metrics?.change_pct !== undefined,
+    ).length
+    const asOf =
+      synced
+        .map((item) => item.metrics?.as_of ?? item.snapshot_as_of ?? null)
+        .filter((val): val is string => Boolean(val))
+        .sort()
+        .at(-1) ?? null
+    const status: QuoteFreshnessMode =
+      liveCount > 0 ? (isAShareTradingNow() ? 'live' : 'post_close') : 'snapshot'
+    return { status, asOf, liveCount }
+  }, [compareItems])
 
   function updateSelectedCodes(nextCodes: readonly string[]) {
     const normalized = normalizeCompareCodes(nextCodes)
@@ -552,7 +574,16 @@ export function ComparePage() {
         <Card
           title="基本面、估值与排雷横向对比"
           hint="compare_matrix"
-          extra={<span className="small muted">左右对比最多 5 支标的</span>}
+          extra={
+            <span className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <FreshnessBadge
+                status={compareFreshness.status}
+                asOf={compareFreshness.asOf}
+                liveCount={compareFreshness.liveCount}
+              />
+              <span className="small muted">左右对比最多 5 支标的</span>
+            </span>
+          }
         >
           <div className="stack" style={{ gap: 14 }}>
             {compareTakeaway ? (

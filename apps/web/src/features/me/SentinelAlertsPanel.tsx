@@ -163,6 +163,11 @@ export function SentinelAlertsPanel({ enabled }: { enabled: boolean }) {
       }
     >
       <div className="stack" style={{ gap: 14 }}>
+        <p className="small muted">
+          交易时段每 5
+          分钟按盘中实时价格与分位自动巡检预警（同日同规则不重复推送）；点击「立即扫描」也可按当前实时价即时排查。
+        </p>
+
         {scanError ? (
           <div className="inline-error" role="alert">
             {scanError}

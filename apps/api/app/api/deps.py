@@ -30,6 +30,7 @@ from app.adapters.postgres.user import (
     PostgresUserRepository,
 )
 from app.adapters.postgres.watchlist import PostgresWatchlistRepository
+from app.adapters.realtime.quote_feed import CompositeLiveQuoteFeed
 from app.adapters.security.password import Argon2PasswordHasher
 from app.adapters.security.token import JwtTokenCodec
 from app.db.session import (
@@ -43,6 +44,7 @@ from app.domain.errors import EmailNotConfiguredError, SnapshotNotReadyError, St
 from app.domain.models import AuthenticatedUser, StockSnapshotPayload
 from app.domain.ports import (
     EmailSenderPort,
+    LiveQuoteFeedPort,
     LlmCompanionPort,
     StockFactFeedPort,
     StockFactStore,
@@ -66,10 +68,32 @@ bearer_scheme = HTTPBearer(auto_error=False)
 DbSessionDep = Annotated[AsyncSession, Depends(get_db)]
 
 
-def get_market_service(session: DbSessionDep) -> MarketService:
+@lru_cache
+def _get_live_quote_feed_singleton() -> CompositeLiveQuoteFeed:
+    return CompositeLiveQuoteFeed()
+
+
+def get_live_quote_feed() -> LiveQuoteFeedPort | None:
+    if not settings.realtime_enabled:
+        return None
+    return _get_live_quote_feed_singleton()
+
+
+def clear_live_quote_feed_singleton() -> None:
+    _get_live_quote_feed_singleton.cache_clear()
+
+
+LiveQuoteFeedDep = Annotated[LiveQuoteFeedPort | None, Depends(get_live_quote_feed)]
+
+
+def get_market_service(
+    session: DbSessionDep,
+    live_quote_feed: LiveQuoteFeedDep,
+) -> MarketService:
     return MarketService(
         PostgresMarketRepository(session),
         PostgresStockSnapshotRepository(session),
+        live_quote_feed=live_quote_feed,
     )
 
 
@@ -133,19 +157,27 @@ def get_watchlist_service(session: DbSessionDep) -> WatchlistService:
     return WatchlistService(PostgresWatchlistRepository(session))
 
 
-def get_stock_service(session: DbSessionDep) -> StockService:
+def get_stock_service(
+    session: DbSessionDep,
+    live_quote_feed: LiveQuoteFeedDep,
+) -> StockService:
     return StockService(
         PostgresStockMetaRepository(session),
         PostgresStockSnapshotRepository(session),
+        live_quote_feed=live_quote_feed,
     )
 
 
-def get_journal_service(session: DbSessionDep) -> JournalService:
+def get_journal_service(
+    session: DbSessionDep,
+    live_quote_feed: LiveQuoteFeedDep,
+) -> JournalService:
     return JournalService(
         repository=PostgresJournalRepository(session),
         stock_meta=PostgresStockMetaRepository(session),
         snapshot_repo=PostgresStockSnapshotRepository(session),
         market_repo=PostgresMarketRepository(session),
+        live_quote_feed=live_quote_feed,
     )
 
 
@@ -164,6 +196,7 @@ WebhookNotifierDep = Annotated[WebhookNotifierPort, Depends(get_webhook_notifier
 def get_alert_service(
     session: DbSessionDep,
     webhook_notifier: WebhookNotifierDep,
+    live_quote_feed: LiveQuoteFeedDep,
 ) -> AlertScanService:
     return AlertScanService(
         watchlist_repo=PostgresWatchlistRepository(session),
@@ -172,6 +205,7 @@ def get_alert_service(
         settings_repo=PostgresSettingsRepository(session),
         alert_repo=PostgresAlertRepository(session),
         webhook_notifier=webhook_notifier,
+        live_quote_feed=live_quote_feed,
     )
 
 
@@ -355,6 +389,7 @@ __all__ = [
     "EmailSenderDep",
     "EventServiceDep",
     "JournalServiceDep",
+    "LiveQuoteFeedDep",
     "LlmCompanionDep",
     "MarketServiceDep",
     "StockServiceDep",
@@ -363,6 +398,7 @@ __all__ = [
     "WatchlistWarmupDep",
     "WatchlistWarmupFn",
     "bearer_scheme",
+    "clear_live_quote_feed_singleton",
     "close_db_pool",
     "get_ai_partner_service",
     "get_alert_service",
@@ -372,6 +408,7 @@ __all__ = [
     "get_email_sender",
     "get_event_service",
     "get_journal_service",
+    "get_live_quote_feed",
     "get_llm_companion",
     "get_market_service",
     "get_password_hasher",

@@ -28,6 +28,7 @@ from app.domain.models import (
     GrowthSection,
     MoatSection,
     PeerBenchmarkMetrics,
+    QuoteFreshnessMode,
     RadarScoreSection,
     ReverseDcfSection,
     ShareholderReturnSection,
@@ -53,6 +54,7 @@ _SUMMARY_EPOCHS: dict[int, int] = {}
 _VALID_EXCHANGES = frozenset({"SH", "SZ", "BJ"})
 _VALID_SIGNAL_LIGHTS = frozenset({"green", "yellow", "red", "na"})
 _VALID_SCORING_PROFILES = frozenset({"standard", "financial"})
+_VALID_QUOTE_STATUSES = frozenset({"live", "post_close", "snapshot"})
 _VALID_EQ_TAGS = frozenset(
     {
         "core_cash_cow",
@@ -150,6 +152,12 @@ def _is_app_engine_bind(bind: Any) -> bool:
     return getattr(bind, "sync_engine", bind) is getattr(db_engine, "sync_engine", db_engine)
 
 
+def _bump_summary_epoch(bind_key: int) -> int:
+    next_epoch = _SUMMARY_EPOCHS.get(bind_key, 0) + 1
+    _SUMMARY_EPOCHS[bind_key] = next_epoch
+    return next_epoch
+
+
 def _get_summary_lock(bind_key: int) -> asyncio.Lock:
     # Locks are bound to the active event loop so multi-loop test runners never share a Lock.
     loop = asyncio.get_running_loop()
@@ -242,6 +250,37 @@ def _req_int(
     raise _FallbackToPydantic(key)
 
 
+def _opt_int(
+    mapping: dict[str, Any], key: str, *, min_val: int = 0, max_val: int | None = None
+) -> int | None:
+    if key not in mapping or mapping[key] is None:
+        return None
+    val = mapping[key]
+    if type(val) is int:
+        if val < min_val or (max_val is not None and val > max_val):
+            raise _CorruptPayload(key)
+        return val
+    raise _FallbackToPydantic(key)
+
+
+def _opt_finite_float_list(mapping: dict[str, Any], key: str) -> list[float] | None:
+    if key not in mapping or mapping[key] is None:
+        return None
+    val = mapping[key]
+    if not isinstance(val, list):
+        raise _FallbackToPydantic(key)
+    result: list[float] = []
+    for item in val:
+        if isinstance(item, int | float) and not isinstance(item, bool):
+            fval = float(item)
+            if not math.isfinite(fval):
+                raise _CorruptPayload(key)
+            result.append(fval)
+        else:
+            raise _FallbackToPydantic(key)
+    return result
+
+
 def _opt_finite_float(mapping: dict[str, Any], key: str) -> float | None:
     if key not in mapping or mapping[key] is None:
         return None
@@ -307,6 +346,20 @@ def _req_datetime(mapping: dict[str, Any], key: str) -> datetime:
     raise _FallbackToPydantic(key)
 
 
+def _opt_datetime(mapping: dict[str, Any], key: str) -> datetime | None:
+    if key not in mapping or mapping[key] is None:
+        return None
+    val = mapping[key]
+    if isinstance(val, datetime):
+        return val
+    if isinstance(val, str):
+        try:
+            return datetime.fromisoformat(val)
+        except ValueError:
+            raise _FallbackToPydantic(key) from None
+    raise _FallbackToPydantic(key)
+
+
 def _req_empty_list(mapping: dict[str, Any], key: str) -> list[Any]:
     if key not in mapping:
         raise _CorruptPayload(key)
@@ -361,6 +414,15 @@ def _parse_slim_snapshot_fast(raw: Any, n_years: int = 0) -> StockSnapshotPayloa
     industry_sw1 = _opt_str(raw, "industry_sw1")
     industry_sw2 = _opt_str(raw, "industry_sw2")
     as_of = _req_date(raw, "as_of")
+    base_as_of = _opt_date(raw, "base_as_of")
+    quote_status_raw = _opt_str(raw, "quote_status")
+    if quote_status_raw is not None and quote_status_raw not in _VALID_QUOTE_STATUSES:
+        raise _CorruptPayload("quote_status")
+    quote_status = (
+        cast(QuoteFreshnessMode, quote_status_raw) if quote_status_raw is not None else None
+    )
+    quote_updated_at = _opt_datetime(raw, "quote_updated_at")
+    quote_source = _opt_str(raw, "quote_source")
     generated_at = _req_datetime(raw, "generated_at")
     data_source = _req_str(raw, "data_source") if "data_source" in raw else "akshare"
 
@@ -375,12 +437,16 @@ def _parse_slim_snapshot_fast(raw: Any, n_years: int = 0) -> StockSnapshotPayloa
     valuation = ValuationSection.model_construct(
         latest_trade_date=_opt_date(val_raw, "latest_trade_date"),
         close=_opt_finite_float(val_raw, "close"),
+        change_pct=_opt_finite_float(val_raw, "change_pct"),
         total_mv_yuan=_opt_finite_float(val_raw, "total_mv_yuan"),
         pe_ttm=_opt_finite_float(val_raw, "pe_ttm"),
         pe_percentile_5y=_opt_finite_float(val_raw, "pe_percentile_5y"),
         pe_percentile_10y=_opt_finite_float(val_raw, "pe_percentile_10y"),
         pb=_opt_finite_float(val_raw, "pb"),
         pb_percentile_10y=_opt_finite_float(val_raw, "pb_percentile_10y"),
+        pe_quantiles_5y=_opt_finite_float_list(val_raw, "pe_quantiles_5y"),
+        pe_quantiles_10y=_opt_finite_float_list(val_raw, "pe_quantiles_10y"),
+        pb_quantiles_10y=_opt_finite_float_list(val_raw, "pb_quantiles_10y"),
         dividend_yield_pct=_opt_finite_float(val_raw, "dividend_yield_pct"),
         graham_number=_opt_finite_float(val_raw, "graham_number"),
         graham_margin_pct=_opt_finite_float(val_raw, "graham_margin_pct"),
@@ -427,6 +493,7 @@ def _parse_slim_snapshot_fast(raw: Any, n_years: int = 0) -> StockSnapshotPayloa
         total_fcf_yuan=_opt_finite_float(sr_raw, "total_fcf_yuan"),
         fcf_coverage_ratio=_opt_finite_float(sr_raw, "fcf_coverage_ratio"),
         current_dividend_yield_pct=_opt_finite_float(sr_raw, "current_dividend_yield_pct"),
+        recent_div_years=_opt_int(sr_raw, "recent_div_years", min_val=0),
         status=_req_signal(sr_raw, "status"),
         verdict=_req_str(sr_raw, "verdict"),
         series=[],
@@ -553,6 +620,7 @@ def _parse_slim_snapshot_fast(raw: Any, n_years: int = 0) -> StockSnapshotPayloa
         industry_sw1=_opt_str(pm_raw, "industry_sw1"),
         as_of=_opt_date(pm_raw, "as_of"),
         close=_opt_finite_float(pm_raw, "close"),
+        change_pct=_opt_finite_float(pm_raw, "change_pct"),
         total_mv_yuan=_opt_finite_float(pm_raw, "total_mv_yuan"),
         pe_ttm=_opt_finite_float(pm_raw, "pe_ttm"),
         pe_percentile_10y=_opt_finite_float(pm_raw, "pe_percentile_10y"),
@@ -588,6 +656,10 @@ def _parse_slim_snapshot_fast(raw: Any, n_years: int = 0) -> StockSnapshotPayloa
         industry_sw1=industry_sw1,
         industry_sw2=industry_sw2,
         as_of=as_of,
+        base_as_of=base_as_of,
+        quote_status=quote_status,
+        quote_updated_at=quote_updated_at,
+        quote_source=quote_source,
         generated_at=generated_at,
         data_source=data_source,
         annual_trends=annual_trends,
@@ -624,6 +696,7 @@ async def _refresh_summary_cache_background(bind_key: int) -> None:
                 items = await repo._load_all_snapshots(refresh_bind)
             if _SUMMARY_EPOCHS.get(bind_key, 0) == epoch:
                 _SUMMARY_CACHE[bind_key] = (time.monotonic() + ttl, list(items))
+                _bump_summary_epoch(bind_key)
     except asyncio.CancelledError:
         raise
     except Exception as exc:
@@ -789,6 +862,7 @@ class PostgresStockSnapshotRepository:
             items = await self._load_all_snapshots(bind)
             if _SUMMARY_EPOCHS.get(bind_key, 0) == epoch:
                 _SUMMARY_CACHE[bind_key] = (time.monotonic() + ttl, list(items))
+                _bump_summary_epoch(bind_key)
             return list(items)
 
     async def save_snapshot(self, snapshot: StockSnapshotPayload) -> None:
@@ -826,4 +900,14 @@ class PostgresStockSnapshotRepository:
         if bind is not None:
             bind_key = id(bind)
             _SUMMARY_CACHE.pop(bind_key, None)
-            _SUMMARY_EPOCHS[bind_key] = _SUMMARY_EPOCHS.get(bind_key, 0) + 1
+            _bump_summary_epoch(bind_key)
+
+    async def get_summary_epoch(self) -> int:
+        bind = getattr(self._session, "bind", None)
+        if bind is None:
+            return 0
+        return _SUMMARY_EPOCHS.get(id(bind), 0)
+
+    async def release_read_transaction(self) -> None:
+        if self._session.in_transaction():
+            await self._session.rollback()

@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import math
 from collections.abc import Sequence
 from datetime import date
 from uuid import UUID
 
 from app.domain.engines import build_decision_ledger
+from app.domain.engines.realtime_overlay import (
+    apply_live_quote_to_snapshot,
+    apply_live_quotes_to_overview,
+)
 from app.domain.errors import JournalEntryNotFoundError, MarketSnapshotUnavailableError
+from app.domain.market_clock import to_shanghai
 from app.domain.models import (
     DecisionLedgerReport,
     IndexQuote,
@@ -16,16 +23,21 @@ from app.domain.models import (
     JournalCreate,
     JournalEntryItem,
     JournalTimeCapsule,
+    LiveQuote,
+    MarketLiveQuotesBundle,
     MarketOverview,
     StockSnapshotPayload,
     UserEventCreate,
 )
 from app.domain.ports import (
     JournalRepository,
+    LiveQuoteFeedPort,
     MarketRepository,
     StockMetaRepository,
     StockSnapshotRepository,
 )
+
+logger = logging.getLogger("vs.services.journal")
 
 _BENCHMARK_CODE = "000300"
 
@@ -48,6 +60,11 @@ def _valid_journal_price(value: float | None) -> float | None:
     if 0.001 <= value <= 999_999_999.999:
         return float(value)
     return None
+
+
+async def _release_read_tx(repo: object | None) -> None:
+    if repo is not None and hasattr(repo, "release_read_transaction"):
+        await repo.release_read_transaction()
 
 
 def _build_time_capsule(
@@ -103,12 +120,14 @@ class JournalService:
         market_repo: MarketRepository | None = None,
         *,
         record_audit_event: bool = True,
+        live_quote_feed: LiveQuoteFeedPort | None = None,
     ) -> None:
         self._repository = repository
         self._stock_meta = stock_meta
         self._snapshot_repo = snapshot_repo
         self._market_repo = market_repo
         self._record_audit_event = record_audit_event
+        self._live_quote_feed = live_quote_feed
 
     async def list(
         self,
@@ -132,7 +151,35 @@ class JournalService:
             except MarketSnapshotUnavailableError:
                 market_overview = None
 
+        live_bundle: MarketLiveQuotesBundle | None = None
+        if self._live_quote_feed is not None:
+            await _release_read_tx(self._snapshot_repo)
+            await _release_read_tx(self._market_repo)
+            try:
+                if stock_snap is not None:
+                    quotes, live_bundle = await asyncio.gather(
+                        self._live_quote_feed.get_stock_quotes([payload.code]),
+                        self._live_quote_feed.get_market_live_bundle(),
+                    )
+                    quote = quotes.get(payload.code)
+                    if quote is not None:
+                        stock_snap = apply_live_quote_to_snapshot(
+                            stock_snap, quote, include_sensitivity=False
+                        )
+                else:
+                    live_bundle = await self._live_quote_feed.get_market_live_bundle()
+            except Exception as exc:
+                logger.warning(
+                    "获取日记实时报价失败 (%s): %s", payload.code, exc.__class__.__name__
+                )
+                live_bundle = None
+
+            if market_overview is not None and live_bundle is not None:
+                market_overview = apply_live_quotes_to_overview(market_overview, live_bundle)
+
         bench_quote = _find_benchmark_quote(market_overview, payload.benchmark_code)
+        if bench_quote is None and live_bundle is not None:
+            bench_quote = live_bundle.indices.get(payload.benchmark_code)
 
         updates: dict[str, object] = {}
         if payload.name is None:
@@ -158,7 +205,15 @@ class JournalService:
 
         effective_payload = payload.model_copy(update=updates) if updates else payload
 
-        overview_as_of = market_overview.as_of if market_overview is not None else None
+        overview_as_of = (
+            market_overview.as_of
+            if market_overview is not None
+            else (
+                to_shanghai(live_bundle.quote_time).date()
+                if live_bundle is not None and bench_quote is not None
+                else None
+            )
+        )
         capsule: JournalTimeCapsule | None = None
         if stock_snap is not None or bench_quote is not None:
             capsule = _build_time_capsule(
@@ -201,12 +256,48 @@ class JournalService:
             except MarketSnapshotUnavailableError:
                 market_overview = None
 
+        live_bundle: MarketLiveQuotesBundle | None = None
+        if self._live_quote_feed is not None:
+            await _release_read_tx(self._snapshot_repo)
+            await _release_read_tx(self._market_repo)
+            try:
+                if snapshots_by_code:
+                    quotes, live_bundle = await asyncio.gather(
+                        self._live_quote_feed.get_stock_quotes(list(snapshots_by_code.keys())),
+                        self._live_quote_feed.get_market_live_bundle(),
+                    )
+                    for code, snap in list(snapshots_by_code.items()):
+                        quote: LiveQuote | None = quotes.get(code)
+                        if quote is not None:
+                            snapshots_by_code[code] = apply_live_quote_to_snapshot(
+                                snap, quote, include_sensitivity=False
+                            )
+                else:
+                    live_bundle = await self._live_quote_feed.get_market_live_bundle()
+            except Exception as exc:
+                logger.warning("获取决策账本实时报价失败: %s", exc.__class__.__name__)
+                live_bundle = None
+
+            if market_overview is not None and live_bundle is not None:
+                market_overview = apply_live_quotes_to_overview(market_overview, live_bundle)
+
         bench_quote = _find_benchmark_quote(market_overview, _BENCHMARK_CODE)
+        if bench_quote is None and live_bundle is not None:
+            bench_quote = live_bundle.indices.get(_BENCHMARK_CODE)
+        benchmark_as_of = (
+            market_overview.as_of
+            if market_overview is not None
+            else (
+                to_shanghai(live_bundle.quote_time).date()
+                if live_bundle is not None and bench_quote is not None
+                else None
+            )
+        )
         return build_decision_ledger(
             entries,
             snapshots_by_code,
             current_benchmark_price=bench_quote.price if bench_quote is not None else None,
-            benchmark_as_of=market_overview.as_of if market_overview is not None else None,
+            benchmark_as_of=benchmark_as_of,
             benchmark_code=_BENCHMARK_CODE,
         )
 

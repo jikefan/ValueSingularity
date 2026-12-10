@@ -1077,6 +1077,8 @@ export interface components {
         };
         /** DiscoveryStockPick */
         DiscoveryStockPick: {
+            /** Change Pct */
+            change_pct?: number | null;
             /** Close */
             close?: number | null;
             /** Code */
@@ -1499,6 +1501,14 @@ export interface components {
              * Format: date-time
              */
             generated_at: string;
+            /** Live Quote Count */
+            live_quote_count?: number | null;
+            /** Quote Source */
+            quote_source?: string | null;
+            /** Quote Status */
+            quote_status?: ("live" | "post_close" | "snapshot") | null;
+            /** Quote Updated At */
+            quote_updated_at?: string | null;
             /** Synced Stock Count */
             synced_stock_count: number;
             temperature: components["schemas"]["MarketTemperature"];
@@ -1512,6 +1522,8 @@ export interface components {
              * Format: date
              */
             as_of: string;
+            /** Base As Of */
+            base_as_of?: string | null;
             /** Benchmark Indices */
             benchmark_indices?: components["schemas"]["IndexQuote"][];
             cross_asset?: components["schemas"]["CrossAssetMacroSnapshot"] | null;
@@ -1529,6 +1541,12 @@ export interface components {
             hot_industries: components["schemas"]["IndustryFlow"][];
             /** Indices */
             indices: components["schemas"]["IndexQuote"][];
+            /** Quote Source */
+            quote_source?: string | null;
+            /** Quote Status */
+            quote_status?: ("live" | "post_close" | "snapshot") | null;
+            /** Quote Updated At */
+            quote_updated_at?: string | null;
             /**
              * Schema Version
              * @default 1
@@ -1561,6 +1579,8 @@ export interface components {
              * @description 历史分位，百分数
              */
             pe_percentile: number;
+            /** Pe Quantiles 10Y */
+            pe_quantiles_10y?: number[] | null;
             /**
              * Score
              * @description 0=冰点，100=过热
@@ -1760,6 +1780,8 @@ export interface components {
         PeerBenchmarkMetrics: {
             /** As Of */
             as_of?: string | null;
+            /** Change Pct */
+            change_pct?: number | null;
             /** Close */
             close?: number | null;
             /** Code */
@@ -1906,6 +1928,8 @@ export interface components {
             fcf_coverage_ratio?: number | null;
             /** Net Return Yuan */
             net_return_yuan: number;
+            /** Recent Div Years */
+            recent_div_years?: number | null;
             /** Series */
             series: components["schemas"]["AnnualReturnPoint"][];
             /**
@@ -2051,6 +2075,8 @@ export interface components {
              * Format: date
              */
             as_of: string;
+            /** Change Pct */
+            change_pct?: number | null;
             /** Close */
             close?: number | null;
             /** Code */
@@ -2114,6 +2140,14 @@ export interface components {
             industries: string[];
             /** Items */
             items: components["schemas"]["StockScreenerItem"][];
+            /** Live Quote Count */
+            live_quote_count?: number | null;
+            /** Quote Source */
+            quote_source?: string | null;
+            /** Quote Status */
+            quote_status?: ("live" | "post_close" | "snapshot") | null;
+            /** Quote Updated At */
+            quote_updated_at?: string | null;
             /** Total Synced */
             total_synced: number;
         };
@@ -2126,6 +2160,8 @@ export interface components {
              * Format: date
              */
             as_of: string;
+            /** Base As Of */
+            base_as_of?: string | null;
             /** Code */
             code: string;
             /**
@@ -2164,6 +2200,12 @@ export interface components {
             pledge_date?: string | null;
             /** Pledge Ratio Pct */
             pledge_ratio_pct?: number | null;
+            /** Quote Source */
+            quote_source?: string | null;
+            /** Quote Status */
+            quote_status?: ("live" | "post_close" | "snapshot") | null;
+            /** Quote Updated At */
+            quote_updated_at?: string | null;
             radar: components["schemas"]["RadarScoreSection"];
             reverse_dcf: components["schemas"]["ReverseDcfSection"];
             /**
@@ -2319,6 +2361,8 @@ export interface components {
         };
         /** ValuationSection */
         ValuationSection: {
+            /** Change Pct */
+            change_pct?: number | null;
             /** Close */
             close?: number | null;
             /** Dividend Yield Pct */
@@ -2335,10 +2379,16 @@ export interface components {
             pb?: number | null;
             /** Pb Percentile 10Y */
             pb_percentile_10y?: number | null;
+            /** Pb Quantiles 10Y */
+            pb_quantiles_10y?: number[] | null;
             /** Pe Percentile 10Y */
             pe_percentile_10y?: number | null;
             /** Pe Percentile 5Y */
             pe_percentile_5y?: number | null;
+            /** Pe Quantiles 10Y */
+            pe_quantiles_10y?: number[] | null;
+            /** Pe Quantiles 5Y */
+            pe_quantiles_5y?: number[] | null;
             /** Pe Ttm */
             pe_ttm?: number | null;
             /** Peg */
@@ -3240,7 +3290,9 @@ export interface operations {
     };
     market_market_discovery: {
         parameters: {
-            query?: never;
+            query?: {
+                realtime?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -3256,11 +3308,23 @@ export interface operations {
                     "application/json": components["schemas"]["MarketDiscoveryResponse"];
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
     market_market_overview: {
         parameters: {
-            query?: never;
+            query?: {
+                realtime?: boolean;
+                refresh_quote?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -3276,12 +3340,22 @@ export interface operations {
                     "application/json": components["schemas"]["MarketOverview"];
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
     stocks_compare_stocks: {
         parameters: {
             query: {
                 codes: string;
+                realtime?: boolean;
             };
             header?: never;
             path?: never;
@@ -3322,6 +3396,7 @@ export interface operations {
                 sort_by?: "total_score" | "pe_percentile_10y" | "roe_5y_avg_pct" | "dividend_yield_pct" | "pe_ttm" | "total_mv_yuan";
                 sort_dir?: "asc" | "desc";
                 limit?: number;
+                realtime?: boolean;
             };
             header?: never;
             path?: never;
@@ -3414,7 +3489,10 @@ export interface operations {
     };
     stocks_get_stock_snapshot: {
         parameters: {
-            query?: never;
+            query?: {
+                realtime?: boolean;
+                refresh_quote?: boolean;
+            };
             header?: never;
             path: {
                 code: string;

@@ -1,10 +1,18 @@
 import { forwardRef, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { FreshnessBadge } from '../../components/ui/FreshnessBadge'
 import { GlossaryLabel, InfoHint } from '../../components/ui/InfoHint'
 import { EmptyBlock, ErrorBlock, LoadingBlock } from '../../components/ui/StateBlock'
 import { Tag } from '../../components/ui/Tag'
 import { getEarningsQualityBadgeMeta } from '../../lib/earningsQuality'
-import { formatForensicRatioPct, formatNum, formatPct, formatStockName } from '../../lib/format'
+import {
+  chgClass,
+  formatForensicRatioPct,
+  formatNum,
+  formatPct,
+  formatSignedPct,
+  formatStockName,
+} from '../../lib/format'
 import type { GlossaryKey } from '../../lib/glossary'
 import { useStockScreener } from '../../lib/useStockAnalysis'
 import type {
@@ -251,6 +259,14 @@ export const ScreenerSection = forwardRef<HTMLElement, ScreenerSectionProps>(
               <h2 className="sec-title">
                 <GlossaryLabel label="价值击球区精选雷达" term="screener_radar" size="md" />
               </h2>
+              {screenerData ? (
+                <FreshnessBadge
+                  status={screenerData.quote_status}
+                  asOf={undefined}
+                  updatedAt={screenerData.quote_updated_at}
+                  liveCount={screenerData.live_quote_count}
+                />
+              ) : null}
               {screenerQuery.isFetching && screenerData ? (
                 <Tag color="blue">筛选更新中...</Tag>
               ) : null}
@@ -587,6 +603,9 @@ export const ScreenerSection = forwardRef<HTMLElement, ScreenerSectionProps>(
                       <GlossaryLabel label="行业" term="industry_sw1" />
                     </th>
                     <th className="text-right">
+                      <GlossaryLabel label="最新价" term="latest_close" />
+                    </th>
+                    <th className="text-right">
                       <GlossaryLabel label="雷达总分" term="radar_total_score" />
                     </th>
                     <th>
@@ -636,6 +655,16 @@ export const ScreenerSection = forwardRef<HTMLElement, ScreenerSectionProps>(
                           </div>
                         </td>
                         <td className="soft">{item.industry_sw1 ?? '—'}</td>
+                        <td className="text-right tnum">
+                          <div className="screener-price-cell">
+                            <span>{formatNum(item.close, 2)}</span>
+                            {item.change_pct !== null && item.change_pct !== undefined ? (
+                              <span className={`small ${chgClass(item.change_pct)}`}>
+                                {formatSignedPct(item.change_pct, 2)}
+                              </span>
+                            ) : null}
+                          </div>
+                        </td>
                         <td className="text-right tnum">
                           <Tag
                             color={

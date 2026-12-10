@@ -18,9 +18,14 @@ from app.domain.engines.mda_diff import (
     compute_accounting_metric_shifts,
     compute_text_mda_diff,
 )
+from app.domain.engines.realtime_overlay import (
+    apply_live_quote_to_snapshot,
+    apply_live_quotes_to_overview,
+)
 from app.domain.engines.reverse_dcf import (
     compute_reverse_dcf,
     dcf_present_value,
+    recompute_reverse_dcf_for_market_cap,
     solve_implied_fcf_cagr_pct,
 )
 from app.domain.engines.screener import (
@@ -44,6 +49,8 @@ __all__ = [
     "SentinelEvaluationResult",
     "analyze_shareholder_return",
     "analyze_stock_forensics",
+    "apply_live_quote_to_snapshot",
+    "apply_live_quotes_to_overview",
     "build_decision_ledger",
     "build_deterministic_challenges",
     "build_market_discovery_board",
@@ -59,6 +66,7 @@ __all__ = [
     "evaluate_user_alerts",
     "is_financial_institution",
     "is_financial_institution_from_snapshot",
+    "recompute_reverse_dcf_for_market_cap",
     "scan_financial_ct",
     "screen_snapshots",
     "snapshot_to_screener_item",

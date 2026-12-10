@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
+import { FreshnessBadge } from '../../components/ui/FreshnessBadge'
 import { GlossaryLabel, InfoHint } from '../../components/ui/InfoHint'
 import { EmptyBlock, ErrorBlock, LoadingBlock } from '../../components/ui/StateBlock'
 import { Tag } from '../../components/ui/Tag'
@@ -632,7 +633,12 @@ export function DiscoveryBoard({
         {discovery ? (
           <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
             <Tag color="blue">{`已追踪 ${discovery.synced_stock_count} 支深度快照`}</Tag>
-            <Tag color="gray">{discovery.as_of}</Tag>
+            <FreshnessBadge
+              status={discovery.quote_status}
+              asOf={discovery.as_of}
+              updatedAt={discovery.quote_updated_at}
+              liveCount={discovery.live_quote_count}
+            />
           </div>
         ) : null}
       </div>

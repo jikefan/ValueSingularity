@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { Tag } from '../../components/ui/Tag'
 import { getEarningsQualityBadgeMeta } from '../../lib/earningsQuality'
 import {
+  chgClass,
   formatForensicRatioPct,
   formatNum,
   formatPct,
@@ -169,7 +170,19 @@ export const COMPARE_METRIC_ROWS: readonly CompareMetricRow[] = [
     key: 'close',
     label: '最新收盘价（元）',
     glossaryKey: 'latest_close',
-    render: (item) => <span className="mono">{formatNum(item.metrics?.close, 2)}</span>,
+    render: (item) => {
+      const changePct = item.metrics?.change_pct
+      return (
+        <span className="compare-price-cell">
+          <span className="mono">{formatNum(item.metrics?.close, 2)}</span>
+          {changePct !== null && changePct !== undefined ? (
+            <span className={`mono small ${chgClass(changePct)}`}>
+              {formatSignedPct(changePct, 2)}
+            </span>
+          ) : null}
+        </span>
+      )
+    },
   },
   {
     key: 'total_mv_yuan',
