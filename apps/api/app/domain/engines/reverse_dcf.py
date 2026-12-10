@@ -119,25 +119,19 @@ def _historical_revenue_cagr_pct(ordered: Sequence[StockAnnualReport]) -> float 
     return compute_cagr_pct(anchor.revenue_yuan, latest.revenue_yuan, years)
 
 
-def compute_reverse_dcf(
-    reports: Sequence[StockAnnualReport],
+def _build_reverse_dcf_section(
     *,
-    market_cap_yuan: float | None,
-    discount_rate_pct: float = _DEFAULT_DISCOUNT_RATE_PCT,
-    terminal_multiple: float = _DEFAULT_TERMINAL_MULTIPLE,
-    meta: StockMetaRecord | None = None,
+    clean_mcap: float | None,
+    net_cash_yuan: float | None,
+    base_fcf_yuan: float | None,
+    base_fcf_years: int,
+    discount_rate_pct: float,
+    terminal_multiple: float,
+    hist_rev_cagr: float | None,
+    is_financial: bool,
+    include_sensitivity: bool = True,
 ) -> ReverseDcfSection:
-    """Invert current enterprise value into market-implied 10y FCF CAGR."""
-    ordered = sort_reports_asc(reports)
-    latest_report = ordered[-1] if ordered else None
-    hist_rev_cagr = _historical_revenue_cagr_pct(ordered)
-    clean_mcap = (
-        finite_or_none(market_cap_yuan, 2)
-        if market_cap_yuan is not None and math.isfinite(market_cap_yuan) and market_cap_yuan > 0
-        else None
-    )
-
-    if is_financial_institution(meta):
+    if is_financial:
         return ReverseDcfSection(
             solvable=False,
             note=(
@@ -157,38 +151,32 @@ def compute_reverse_dcf(
             sensitivity=[],
         )
 
-    net_cash_yuan = report_net_cash_yuan(latest_report) if latest_report is not None else None
-
-    valid_fcfs = [fcf for r in ordered if (fcf := report_fcf_yuan(r)) is not None]
-    recent_fcfs = valid_fcfs[-3:]
-    base_fcf_years = len(recent_fcfs)
-    base_fcf_yuan = finite_or_none(sum(recent_fcfs) / base_fcf_years, 2) if recent_fcfs else None
-
     ev_yuan: float | None = None
     if clean_mcap is not None:
         net_cash_val = net_cash_yuan if net_cash_yuan is not None else 0.0
         ev_yuan = finite_or_none(clean_mcap - net_cash_val, 2)
 
     sensitivity: list[ReverseDcfSensitivityRow] = []
-    for r_pct in _SENSITIVITY_DISCOUNT_RATES:
-        for multiple in _SENSITIVITY_MULTIPLES:
-            implied = (
-                solve_implied_fcf_cagr_pct(
-                    ev_yuan,
-                    base_fcf_yuan,
-                    discount_rate_pct=r_pct,
-                    terminal_multiple=multiple,
+    if include_sensitivity:
+        for r_pct in _SENSITIVITY_DISCOUNT_RATES:
+            for multiple in _SENSITIVITY_MULTIPLES:
+                implied = (
+                    solve_implied_fcf_cagr_pct(
+                        ev_yuan,
+                        base_fcf_yuan,
+                        discount_rate_pct=r_pct,
+                        terminal_multiple=multiple,
+                    )
+                    if ev_yuan is not None and base_fcf_yuan is not None
+                    else None
                 )
-                if ev_yuan is not None and base_fcf_yuan is not None
-                else None
-            )
-            sensitivity.append(
-                ReverseDcfSensitivityRow(
-                    discount_rate_pct=r_pct,
-                    terminal_multiple=multiple,
-                    implied_fcf_cagr_pct=implied,
+                sensitivity.append(
+                    ReverseDcfSensitivityRow(
+                        discount_rate_pct=r_pct,
+                        terminal_multiple=multiple,
+                        implied_fcf_cagr_pct=implied,
+                    )
                 )
-            )
 
     if clean_mcap is None:
         return ReverseDcfSection(
@@ -300,4 +288,70 @@ def compute_reverse_dcf(
         historical_revenue_cagr_pct=hist_rev_cagr,
         implied_vs_history_gap_pct=gap,
         sensitivity=sensitivity,
+    )
+
+
+def compute_reverse_dcf(
+    reports: Sequence[StockAnnualReport],
+    *,
+    market_cap_yuan: float | None,
+    discount_rate_pct: float = _DEFAULT_DISCOUNT_RATE_PCT,
+    terminal_multiple: float = _DEFAULT_TERMINAL_MULTIPLE,
+    meta: StockMetaRecord | None = None,
+    include_sensitivity: bool = True,
+) -> ReverseDcfSection:
+    """Invert current enterprise value into market-implied 10y FCF CAGR."""
+    ordered = sort_reports_asc(reports)
+    latest_report = ordered[-1] if ordered else None
+    hist_rev_cagr = _historical_revenue_cagr_pct(ordered)
+    clean_mcap = (
+        finite_or_none(market_cap_yuan, 2)
+        if market_cap_yuan is not None and math.isfinite(market_cap_yuan) and market_cap_yuan > 0
+        else None
+    )
+    is_financial = is_financial_institution(meta)
+    net_cash_yuan = (
+        None if is_financial or latest_report is None else report_net_cash_yuan(latest_report)
+    )
+    valid_fcfs = [fcf for r in ordered if (fcf := report_fcf_yuan(r)) is not None]
+    recent_fcfs = valid_fcfs[-3:]
+    base_fcf_years = len(recent_fcfs)
+    base_fcf_yuan = finite_or_none(sum(recent_fcfs) / base_fcf_years, 2) if recent_fcfs else None
+
+    return _build_reverse_dcf_section(
+        clean_mcap=clean_mcap,
+        net_cash_yuan=net_cash_yuan,
+        base_fcf_yuan=base_fcf_yuan,
+        base_fcf_years=base_fcf_years,
+        discount_rate_pct=discount_rate_pct,
+        terminal_multiple=terminal_multiple,
+        hist_rev_cagr=hist_rev_cagr,
+        is_financial=is_financial,
+        include_sensitivity=include_sensitivity,
+    )
+
+
+def recompute_reverse_dcf_for_market_cap(
+    base_dcf: ReverseDcfSection,
+    *,
+    market_cap_yuan: float | None,
+    is_financial: bool,
+    include_sensitivity: bool = True,
+) -> ReverseDcfSection:
+    """Recompute Reverse DCF fields for an updated market cap without annual report history."""
+    clean_mcap = (
+        finite_or_none(market_cap_yuan, 2)
+        if market_cap_yuan is not None and math.isfinite(market_cap_yuan) and market_cap_yuan > 0
+        else None
+    )
+    return _build_reverse_dcf_section(
+        clean_mcap=clean_mcap,
+        net_cash_yuan=None if is_financial else base_dcf.net_cash_yuan,
+        base_fcf_yuan=None if is_financial else base_dcf.base_fcf_yuan,
+        base_fcf_years=0 if is_financial else base_dcf.base_fcf_years,
+        discount_rate_pct=base_dcf.discount_rate_pct,
+        terminal_multiple=base_dcf.terminal_multiple,
+        hist_rev_cagr=base_dcf.historical_revenue_cagr_pct,
+        is_financial=is_financial,
+        include_sensitivity=include_sensitivity,
     )

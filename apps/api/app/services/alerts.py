@@ -3,24 +3,31 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping, Sequence
 from datetime import date
 from uuid import UUID
 
 from app.domain.engines import evaluate_user_alerts
+from app.domain.engines.realtime_overlay import apply_live_quote_to_snapshot
 from app.domain.errors import NotificationConfigError
 from app.domain.models import (
     AlertDeliveryItem,
     AlertScanSummary,
     JournalAction,
+    JournalEntryItem,
+    LiveQuote,
     NotificationPreferences,
     NotificationPreferencesUpdate,
+    StockSnapshotPayload,
     StoredNotificationConfig,
     TriggeredAlertCandidate,
     UserEventCreate,
+    WatchlistItem,
 )
 from app.domain.ports import (
     AlertRepository,
     JournalRepository,
+    LiveQuoteFeedPort,
     SettingsRepository,
     StockSnapshotRepository,
     WatchlistRepository,
@@ -46,6 +53,27 @@ def _max_date(dates: list[date]) -> date | None:
     return max(dates) if dates else None
 
 
+def _extract_target_codes(
+    watchlist: Sequence[WatchlistItem],
+    journal_entries: Sequence[JournalEntryItem],
+) -> list[str]:
+    return list(
+        dict.fromkeys(
+            [item.code for item in watchlist if item.alert_enabled]
+            + [
+                entry.code
+                for entry in journal_entries
+                if entry.action in {JournalAction.BUY, JournalAction.ADD}
+            ]
+        )
+    )
+
+
+async def _release_read_tx(repo: object | None) -> None:
+    if repo is not None and hasattr(repo, "release_read_transaction"):
+        await repo.release_read_transaction()
+
+
 class AlertScanService:
     def __init__(
         self,
@@ -56,6 +84,7 @@ class AlertScanService:
         settings_repo: SettingsRepository,
         alert_repo: AlertRepository,
         webhook_notifier: WebhookNotifierPort | None = None,
+        live_quote_feed: LiveQuoteFeedPort | None = None,
     ) -> None:
         self._watchlist_repo = watchlist_repo
         self._journal_repo = journal_repo
@@ -63,6 +92,7 @@ class AlertScanService:
         self._settings_repo = settings_repo
         self._alert_repo = alert_repo
         self._webhook_notifier = webhook_notifier
+        self._live_quote_feed = live_quote_feed
 
     async def get_preferences(self, user_id: UUID) -> NotificationPreferences:
         config = await self._settings_repo.get_notification_config(user_id)
@@ -96,24 +126,61 @@ class AlertScanService:
     async def list_alerts(self, user_id: UUID, *, limit: int = 50) -> list[AlertDeliveryItem]:
         return await self._alert_repo.list_alerts(user_id, limit=limit)
 
-    async def scan_user(self, user_id: UUID) -> AlertScanSummary:
-        watchlist = await self._watchlist_repo.list(user_id)
-        journal_entries = await self._journal_repo.list_holding_lifecycle_entries(user_id)
+    async def _apply_live_overlay_to_map(
+        self,
+        snapshots_by_code: dict[str, StockSnapshotPayload],
+        *,
+        prefetched_quotes: Mapping[str, LiveQuote] | None = None,
+    ) -> dict[str, StockSnapshotPayload]:
+        if self._live_quote_feed is None or not snapshots_by_code:
+            return snapshots_by_code
 
-        target_codes = list(
-            dict.fromkeys(
-                [item.code for item in watchlist if item.alert_enabled]
-                + [
-                    entry.code
-                    for entry in journal_entries
-                    if entry.action in {JournalAction.BUY, JournalAction.ADD}
-                ]
+        if prefetched_quotes is not None:
+            quotes: dict[str, LiveQuote] = dict(prefetched_quotes)
+        else:
+            quotes = {}
+            try:
+                _, cached_market = await self._live_quote_feed.get_cached_market_quotes()
+                quotes.update(cached_market)
+            except Exception as exc:
+                logger.warning("读取全市场缓存行情失败: %s", exc.__class__.__name__)
+            missing = [code for code in snapshots_by_code if code not in quotes]
+            if missing:
+                await _release_read_tx(self._snapshot_repo)
+                try:
+                    fetched = await self._live_quote_feed.get_stock_quotes(missing)
+                    quotes.update(fetched)
+                except Exception as exc:
+                    logger.warning("获取哨兵实时报价失败: %s", exc.__class__.__name__)
+
+        if not quotes:
+            return snapshots_by_code
+
+        return {
+            code: (
+                apply_live_quote_to_snapshot(snap, quotes[code], include_sensitivity=False)
+                if code in quotes
+                else snap
             )
-        )
+            for code, snap in snapshots_by_code.items()
+        }
+
+    async def _evaluate_and_deliver_user(
+        self,
+        user_id: UUID,
+        watchlist: Sequence[WatchlistItem],
+        journal_entries: Sequence[JournalEntryItem],
+        target_codes: Sequence[str],
+        *,
+        prefetched_quotes: Mapping[str, LiveQuote] | None = None,
+    ) -> AlertScanSummary:
         snapshots_by_code = (
             await self._snapshot_repo.get_snapshots_for_compare(target_codes)
             if target_codes
             else {}
+        )
+        snapshots_by_code = await self._apply_live_overlay_to_map(
+            snapshots_by_code, prefetched_quotes=prefetched_quotes
         )
         as_of = _max_date([snap.as_of for snap in snapshots_by_code.values()])
 
@@ -217,10 +284,58 @@ class AlertScanService:
             deliveries=deliveries,
         )
 
+    async def scan_user(self, user_id: UUID) -> AlertScanSummary:
+        watchlist = await self._watchlist_repo.list(user_id)
+        journal_entries = await self._journal_repo.list_holding_lifecycle_entries(user_id)
+        target_codes = _extract_target_codes(watchlist, journal_entries)
+        return await self._evaluate_and_deliver_user(
+            user_id, watchlist, journal_entries, target_codes
+        )
+
     async def scan_all_users(self) -> AlertScanSummary:
         user_ids = await self._alert_repo.list_users_with_alert_targets()
         if not user_ids:
             return AlertScanSummary(users_scanned=0)
+
+        shared_quotes: dict[str, LiveQuote] | None = None
+        user_contexts: list[
+            tuple[UUID, list[WatchlistItem], list[JournalEntryItem], list[str]]
+        ] = []
+
+        if self._live_quote_feed is not None:
+            for user_id in user_ids:
+                try:
+                    watchlist = await self._watchlist_repo.list(user_id)
+                    journal_entries = await self._journal_repo.list_holding_lifecycle_entries(
+                        user_id
+                    )
+                    target_codes = _extract_target_codes(watchlist, journal_entries)
+                    user_contexts.append((user_id, watchlist, journal_entries, target_codes))
+                except Exception as exc:
+                    logger.warning(
+                        "用户哨兵加载异常已跳过 user_id=%s: %s",
+                        user_id,
+                        exc.__class__.__name__,
+                    )
+
+            all_codes = list(
+                dict.fromkeys(code for _, _, _, codes in user_contexts for code in codes)
+            )
+            shared_quotes = {}
+            try:
+                _, cached_market = await self._live_quote_feed.get_cached_market_quotes()
+                shared_quotes.update(cached_market)
+            except Exception as exc:
+                logger.warning("读取全市场缓存行情失败: %s", exc.__class__.__name__)
+
+            missing = [code for code in all_codes if code not in shared_quotes]
+            if missing:
+                await _release_read_tx(self._snapshot_repo)
+                try:
+                    fetched = await self._live_quote_feed.get_stock_quotes(missing)
+                    shared_quotes.update(fetched)
+                except Exception as exc:
+                    logger.warning("批量获取哨兵实时报价失败: %s", exc.__class__.__name__)
 
         dates: list[date] = []
         users_scanned = 0
@@ -231,9 +346,22 @@ class AlertScanService:
         webhook_failed_count = 0
         deliveries: list[AlertDeliveryItem] = []
 
-        for user_id in user_ids:
+        targets: list[
+            tuple[UUID, list[WatchlistItem] | None, list[JournalEntryItem] | None, list[str] | None]
+        ] = (
+            [(uid, wl, je, codes) for uid, wl, je, codes in user_contexts]
+            if self._live_quote_feed is not None
+            else [(uid, None, None, None) for uid in user_ids]
+        )
+
+        for user_id, wl, je, codes in targets:
             try:
-                summary = await self.scan_user(user_id)
+                if wl is not None and je is not None and codes is not None:
+                    summary = await self._evaluate_and_deliver_user(
+                        user_id, wl, je, codes, prefetched_quotes=shared_quotes
+                    )
+                else:
+                    summary = await self.scan_user(user_id)
             except Exception as exc:
                 logger.warning(
                     "用户哨兵扫描异常已跳过 user_id=%s: %s",

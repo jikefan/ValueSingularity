@@ -42,6 +42,11 @@ import type {
 } from '../types/api'
 import type { operations, paths } from '../types/openapi.gen'
 
+export type RealtimeRequestOptions = {
+  realtime?: boolean
+  refreshQuote?: boolean
+}
+
 export class ApiError extends Error {
   readonly status: number
 
@@ -369,11 +374,38 @@ export const api = {
     }
   },
 
-  marketOverview: async (signal?: AbortSignal): Promise<MarketOverview> =>
-    unwrap(await client.GET('/api/market/overview', { signal })),
+  marketOverview: async (
+    signal?: AbortSignal,
+    opts?: RealtimeRequestOptions,
+  ): Promise<MarketOverview> => {
+    const query: NonNullable<operations['market_market_overview']['parameters']['query']> = {}
+    if (opts?.realtime === false) {
+      query.realtime = false
+    }
+    if (opts?.refreshQuote === true) {
+      query.refresh_quote = true
+    }
+    const hasQuery = Object.keys(query).length > 0
+    return unwrap(
+      await client.GET(
+        '/api/market/overview',
+        hasQuery ? { params: { query }, signal } : { signal },
+      ),
+    )
+  },
 
-  getMarketDiscovery: async (signal?: AbortSignal): Promise<MarketDiscoveryResponse> =>
-    unwrap(await client.GET('/api/market/discovery', { signal })),
+  getMarketDiscovery: async (
+    signal?: AbortSignal,
+    opts?: RealtimeRequestOptions,
+  ): Promise<MarketDiscoveryResponse> => {
+    const hasRealtimeOff = opts?.realtime === false
+    return unwrap(
+      await client.GET(
+        '/api/market/discovery',
+        hasRealtimeOff ? { params: { query: { realtime: false } }, signal } : { signal },
+      ),
+    )
+  },
 
   listWatchlist: async (signal?: AbortSignal): Promise<WatchlistItem[]> =>
     unwrap(await client.GET('/api/watchlist', { signal })),
@@ -409,13 +441,26 @@ export const api = {
       }),
     ),
 
-  getStockSnapshot: async (code: string, signal?: AbortSignal): Promise<StockSnapshotPayload> =>
-    unwrap(
+  getStockSnapshot: async (
+    code: string,
+    signal?: AbortSignal,
+    opts?: RealtimeRequestOptions,
+  ): Promise<StockSnapshotPayload> => {
+    const query: NonNullable<operations['stocks_get_stock_snapshot']['parameters']['query']> = {}
+    if (opts?.realtime === false) {
+      query.realtime = false
+    }
+    if (opts?.refreshQuote === true) {
+      query.refresh_quote = true
+    }
+    const hasQuery = Object.keys(query).length > 0
+    return unwrap(
       await client.GET('/api/stocks/{code}/snapshot', {
-        params: { path: { code } },
+        params: hasQuery ? { path: { code }, query } : { path: { code } },
         signal,
       }),
-    ),
+    )
+  },
 
   syncStockSnapshot: async (
     code: string,
@@ -435,17 +480,26 @@ export const api = {
   compareStocks: async (
     codes: readonly string[],
     signal?: AbortSignal,
-  ): Promise<StockCompareItem[]> =>
-    unwrap(
+    opts?: RealtimeRequestOptions,
+  ): Promise<StockCompareItem[]> => {
+    const query: NonNullable<operations['stocks_compare_stocks']['parameters']['query']> = {
+      codes: codes.join(','),
+    }
+    if (opts?.realtime === false) {
+      query.realtime = false
+    }
+    return unwrap(
       await client.GET('/api/stocks/compare', {
-        params: { query: { codes: codes.join(',') } },
+        params: { query },
         signal,
       }),
-    ),
+    )
+  },
 
   getStockScreener: async (
     filters: StockScreenerFilters = {},
     signal?: AbortSignal,
+    opts?: RealtimeRequestOptions,
   ): Promise<StockScreenerResponse> => {
     const query: NonNullable<operations['stocks_screen_stocks']['parameters']['query']> = {}
     if (filters.zeroRedOnly) {
@@ -479,6 +533,9 @@ export const api = {
     }
     if (filters.limit !== undefined) {
       query.limit = filters.limit
+    }
+    if (opts?.realtime === false) {
+      query.realtime = false
     }
     return unwrap(
       await client.GET('/api/stocks/screener', {

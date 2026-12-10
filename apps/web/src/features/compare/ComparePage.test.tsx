@@ -1102,4 +1102,55 @@ describe('ComparePage', () => {
     const searchOption = await screen.findByRole('option', { name: /000568.*五粮液/ })
     expect(within(searchOption).queryByText('五 粮 液')).not.toBeInTheDocument()
   })
+
+  it('renders realtime change_pct beside close price and compact FreshnessBadge in compare matrix', async () => {
+    const base600519 = COMPARE_FIXTURES['600519']
+    const base000568 = COMPARE_FIXTURES['000568']
+    if (!base600519?.metrics || !base000568?.metrics) {
+      throw new Error('Expected compare fixtures')
+    }
+    const liveFixtures: Record<string, StockCompareItem> = {
+      '600519': {
+        ...base600519,
+        metrics: {
+          ...base600519.metrics,
+          close: 1545.0,
+          change_pct: 1.64,
+        },
+      },
+      '000568': {
+        ...base000568,
+        metrics: {
+          ...base000568.metrics,
+          close: 130.8,
+          change_pct: -1.28,
+        },
+      },
+    }
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = new URL(asRequest(input).url)
+      if (url.pathname === '/api/stocks/compare') {
+        const codesParam = url.searchParams.get('codes') ?? ''
+        const items = codesParam
+          .split(',')
+          .map((code) => liveFixtures[code])
+          .filter((item): item is StockCompareItem => Boolean(item))
+        return Promise.resolve(jsonResponse(items, 200))
+      }
+      return Promise.resolve(jsonResponse({ detail: `Unhandled ${url.pathname}` }, 500))
+    })
+
+    renderComparePage('/compare?codes=600519,000568')
+
+    expect(await screen.findByText('· 已覆盖 2 只实时价')).toBeInTheDocument()
+    const closeRow = screen.getByText('最新收盘价（元）').closest('tr')
+    if (!closeRow) {
+      throw new Error('Expected close row')
+    }
+    expect(within(closeRow).getByText('1,545.00')).toBeInTheDocument()
+    expect(within(closeRow).getByText('+1.64%')).toHaveClass('up')
+    expect(within(closeRow).getByText('130.80')).toBeInTheDocument()
+    expect(within(closeRow).getByText('-1.28%')).toHaveClass('down')
+  })
 })

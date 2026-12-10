@@ -52,6 +52,16 @@ class Settings(BaseSettings):
     market_sync_max_attempts: int = Field(default=3, ge=1)
     snapshot_summary_cache_ttl_seconds: float = Field(default=300.0, ge=0.0)
 
+    realtime_enabled: bool = True
+    realtime_stock_ttl_seconds: float = Field(default=15.0, gt=0)
+    realtime_market_ttl_seconds: float = Field(default=30.0, gt=0)
+    realtime_post_close_ttl_seconds: float = Field(default=300.0, ge=0)
+    realtime_bulk_poll_interval_seconds: float = Field(default=180.0, gt=0)
+    realtime_alert_scan_interval_seconds: float = Field(default=300.0, gt=0)
+    realtime_request_timeout_seconds: float = Field(default=3.5, gt=0)
+    realtime_batch_size: int = Field(default=80, ge=1, le=200)
+    realtime_max_concurrency: int = Field(default=4, ge=1, le=16)
+
     jwt_secret: str = "dev-insecure-change-me-in-production"
     jwt_algorithm: str = "HS256"
     access_token_ttl_minutes: int = 15

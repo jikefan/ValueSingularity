@@ -23,7 +23,7 @@ from app.domain.engines.ct_scanner import scan_financial_ct
 from app.domain.engines.forensics import analyze_stock_forensics
 from app.domain.engines.reverse_dcf import compute_reverse_dcf
 from app.domain.engines.shareholder_return import analyze_shareholder_return
-from app.domain.market_math import subtract_years
+from app.domain.market_math import compute_quantile_anchors, subtract_years
 from app.domain.models import (
     AnnualFinancialTrendPoint,
     FinancialCtSection,
@@ -46,6 +46,246 @@ from app.domain.models import (
 
 _MAX_HISTORY_POINTS = 260
 _RECENT_DAILY_POINTS = 60
+_CLEAN_BEAR_CASE_FALLBACK = (
+    "当前定量排雷与估值指标未见显著警示，仍需持续跟踪行业竞争格局与资本开支回报。"
+)
+_DYNAMIC_BEAR_CASE_PREFIXES: tuple[str, ...] = (
+    "[逆向估值偏乐观]",
+    "[自由现金流承压]",
+    "[估值分位偏高]",
+)
+_POST_DYNAMIC_BEAR_CASE_PREFIXES: tuple[str, ...] = (
+    "[股东回报警示]",
+    "[成长性放缓]",
+    "[对外投资驱动诊断]",
+    "[非经常性损益与补贴扫描]",
+)
+_FORENSICS_BEAR_CASE_PREFIXES: tuple[str, ...] = (
+    "[对外投资驱动诊断]",
+    "[非经常性损益与补贴扫描]",
+)
+
+
+def compute_graham_metrics(
+    close: float | None,
+    pe_ttm: float | None,
+    pb: float | None,
+) -> tuple[float | None, float | None]:
+    """Compute Graham number and margin of safety percentage from close, PE(TTM), and PB."""
+    if (
+        close is None
+        or pe_ttm is None
+        or pb is None
+        or not (math.isfinite(close) and math.isfinite(pe_ttm) and math.isfinite(pb))
+        or close <= 0
+        or pe_ttm <= 0
+        or pb <= 0
+    ):
+        return None, None
+    graham_number = round(close * math.sqrt(22.5 / (pe_ttm * pb)), 2)
+    graham_margin_pct: float | None = None
+    if graham_number > 0:
+        graham_margin_pct = round(((graham_number - close) / graham_number) * 100.0, 2)
+    return graham_number, graham_margin_pct
+
+
+def compute_peg_metric(pe_ttm: float | None, growth: GrowthSection) -> float | None:
+    """Compute PEG ratio using positive PE(TTM) and the prioritized 5y growth anchor."""
+    growth_anchor = (
+        growth.deduct_profit_cagr_5y_pct
+        if growth.deduct_profit_cagr_5y_pct is not None
+        else (
+            growth.profit_cagr_5y_pct
+            if growth.profit_cagr_5y_pct is not None
+            else growth.revenue_cagr_5y_pct
+        )
+    )
+    if (
+        pe_ttm is not None
+        and math.isfinite(pe_ttm)
+        and pe_ttm > 0
+        and growth_anchor is not None
+        and math.isfinite(growth_anchor)
+        and growth_anchor > 0
+    ):
+        return round(pe_ttm / growth_anchor, 2)
+    return None
+
+
+def compute_valuation_margin_score(
+    valuation: ValuationSection,
+    reverse_dcf: ReverseDcfSection,
+    *,
+    is_financial: bool,
+) -> int:
+    """Compute the [0, 100] valuation margin radar dimension score."""
+    if is_financial:
+        if valuation.pb_percentile_10y is not None and valuation.pe_percentile_10y is not None:
+            pct_anchor: float | None = (
+                0.6 * valuation.pb_percentile_10y + 0.4 * valuation.pe_percentile_10y
+            )
+        elif valuation.pb_percentile_10y is not None:
+            pct_anchor = valuation.pb_percentile_10y
+        else:
+            pct_anchor = valuation.pe_percentile_10y
+    else:
+        pct_anchor = (
+            valuation.pe_percentile_10y
+            if valuation.pe_percentile_10y is not None
+            else valuation.pb_percentile_10y
+        )
+    val_base = max(10.0, 100.0 - pct_anchor) if pct_anchor is not None else 50.0
+    graham_adj = (
+        max(-15.0, min(15.0, valuation.graham_margin_pct * 0.3))
+        if valuation.graham_margin_pct is not None
+        else 0.0
+    )
+    dcf_adj = 0.0
+    if not is_financial and reverse_dcf.implied_vs_history_gap_pct is not None:
+        dcf_adj = max(-15.0, min(10.0, -reverse_dcf.implied_vs_history_gap_pct * 0.8))
+    return clamp_score(val_base + graham_adj + dcf_adj)
+
+
+def compute_financial_cashflow_resilience_score(
+    *,
+    dividend_yield_pct: float | None,
+    recent_div_years: int | None,
+    total_dividend_yuan: float,
+    roe_10y_min_pct: float | None,
+    net_return_yuan: float,
+) -> int:
+    """Compute the financial-institution capital and dividend resilience dimension score."""
+    yield_adj = (
+        min(18.0, (dividend_yield_pct / 4.0) * 15.0)
+        if dividend_yield_pct is not None and dividend_yield_pct > 0
+        else 0.0
+    )
+
+    div_years = recent_div_years if recent_div_years is not None else 0
+    if div_years >= 4:
+        payout_adj = 10.0
+    elif div_years >= 2:
+        payout_adj = 5.0
+    elif total_dividend_yuan <= 0:
+        payout_adj = -15.0
+    else:
+        payout_adj = 2.0
+
+    roe_adj = 0.0
+    if roe_10y_min_pct is not None:
+        if roe_10y_min_pct >= 10.0:
+            roe_adj = 15.0
+        elif roe_10y_min_pct >= 8.0:
+            roe_adj = 12.0
+        elif roe_10y_min_pct >= 5.0:
+            roe_adj = 5.0
+        elif roe_10y_min_pct < 0:
+            roe_adj = -10.0
+
+    # Net equity dilution uses net_return_yuan < 0 rather than shareholder_return.status because
+    # industrial FCF coverage flags deposit-driven negative bank OCF as false-positive red.
+    dilution_adj = -15.0 if net_return_yuan < 0 else 0.0
+    raw = clamp_score(50.0 + yield_adj + payout_adj + roe_adj + dilution_adj)
+    return max(25, min(95, raw))
+
+
+def compute_radar_total_score(
+    *,
+    profitability: int,
+    moat: int,
+    balance_sheet: int,
+    cashflow_quality: int,
+    valuation_margin: int,
+    red_count: int,
+) -> int:
+    """Compute weighted overall radar score [0, 100] with CT red-flag penalty."""
+    raw_total = (
+        0.25 * profitability
+        + 0.20 * moat
+        + 0.20 * balance_sheet
+        + 0.20 * cashflow_quality
+        + 0.15 * valuation_margin
+        - red_count * 5.0
+    )
+    return clamp_score(raw_total)
+
+
+def refresh_dynamic_bear_cases(
+    existing_cases: Sequence[str],
+    *,
+    valuation: ValuationSection,
+    reverse_dcf: ReverseDcfSection,
+    financial_ct: FinancialCtSection,
+    shareholder_return: ShareholderReturnSection,
+    growth: GrowthSection,
+    forensics: StockForensicsSection | None,
+    is_financial: bool,
+) -> list[str]:
+    """Rebuild bear_cases deterministically, updating valuation and reverse-DCF alerts."""
+    if financial_ct.checks:
+        ct_items = [
+            f"[{check.title}] {check.summary}"
+            for check in financial_ct.checks
+            if check.status in {"red", "yellow"}
+        ]
+    else:
+        ct_items = []
+        for item in existing_cases:
+            if item.startswith(_POST_DYNAMIC_BEAR_CASE_PREFIXES):
+                break
+            if item == _CLEAN_BEAR_CASE_FALLBACK or item.startswith(_DYNAMIC_BEAR_CASE_PREFIXES):
+                continue
+            ct_items.append(item)
+
+    dcf_items: list[str] = []
+    if (
+        reverse_dcf.implied_vs_history_gap_pct is not None
+        and reverse_dcf.implied_vs_history_gap_pct > 5.0
+        and reverse_dcf.implied_fcf_cagr_pct is not None
+    ):
+        dcf_items.append(
+            f"[逆向估值偏乐观] 当前隐含 FCF 增速 {reverse_dcf.implied_fcf_cagr_pct:.2f}% "
+            f"高于历史营收增速 {reverse_dcf.implied_vs_history_gap_pct:.2f} 个百分点。"
+        )
+    elif (
+        not reverse_dcf.solvable
+        and reverse_dcf.base_fcf_yuan is not None
+        and reverse_dcf.base_fcf_yuan <= 0
+    ):
+        dcf_items.append(f"[自由现金流承压] {reverse_dcf.note}")
+
+    val_items: list[str] = []
+    if valuation.pe_percentile_10y is not None and valuation.pe_percentile_10y >= 75.0:
+        val_items.append(
+            f"[估值分位偏高] 当前 PE(TTM) 处于近10年 {valuation.pe_percentile_10y:.1f}% 分位，"
+            "安全边际收窄。"
+        )
+
+    post_items: list[str] = []
+    if shareholder_return.status == "red" and (
+        not is_financial or shareholder_return.net_return_yuan < 0
+    ):
+        post_items.append(f"[股东回报警示] {shareholder_return.verdict}")
+    if growth.revenue_cagr_3y_pct is not None and growth.revenue_cagr_3y_pct < 0:
+        post_items.append(
+            f"[成长性放缓] 近3年营收复合增速为 {growth.revenue_cagr_3y_pct:.2f}%，主业规模收缩。"
+        )
+    if not is_financial and forensics is not None and forensics.findings:
+        for finding in forensics.findings:
+            if finding.finding_id in {"investment_reliance", "non_recurring_subsidy"} and (
+                finding.status in {"red", "yellow"}
+            ):
+                post_items.append(f"[{finding.title}] {finding.headline}：{finding.detail}")
+    elif not is_financial:
+        for item in existing_cases:
+            if item.startswith(_FORENSICS_BEAR_CASE_PREFIXES):
+                post_items.append(item)
+
+    bear_cases = [*ct_items, *dcf_items, *val_items, *post_items]
+    if not bear_cases:
+        bear_cases.append(_CLEAN_BEAR_CASE_FALLBACK)
+    return bear_cases
+
 
 _FORMULA_NOTES: dict[str, str] = {
     "ct_scanner": (
@@ -261,36 +501,10 @@ def _build_valuation_section(
         percentile_rank(pb_10y, latest.pb) if latest.pb is not None and latest.pb > 0 else None
     )
 
-    graham_number: float | None = None
-    graham_margin_pct: float | None = None
-    if (
-        latest.close > 0
-        and latest.pe_ttm is not None
-        and latest.pe_ttm > 0
-        and latest.pb is not None
-        and latest.pb > 0
-    ):
-        graham_number = round(latest.close * math.sqrt(22.5 / (latest.pe_ttm * latest.pb)), 2)
-        if graham_number > 0:
-            graham_margin_pct = round(((graham_number - latest.close) / graham_number) * 100.0, 2)
-
-    peg: float | None = None
-    growth_anchor = (
-        growth.deduct_profit_cagr_5y_pct
-        if growth.deduct_profit_cagr_5y_pct is not None
-        else (
-            growth.profit_cagr_5y_pct
-            if growth.profit_cagr_5y_pct is not None
-            else growth.revenue_cagr_5y_pct
-        )
+    graham_number, graham_margin_pct = compute_graham_metrics(
+        latest.close, latest.pe_ttm, latest.pb
     )
-    if (
-        latest.pe_ttm is not None
-        and latest.pe_ttm > 0
-        and growth_anchor is not None
-        and growth_anchor > 0
-    ):
-        peg = round(latest.pe_ttm / growth_anchor, 2)
+    peg = compute_peg_metric(latest.pe_ttm, growth)
 
     return ValuationSection(
         latest_trade_date=latest.trade_date,
@@ -301,6 +515,9 @@ def _build_valuation_section(
         pe_percentile_10y=pe_pct_10y,
         pb=finite_or_none(latest.pb, 2),
         pb_percentile_10y=pb_pct_10y,
+        pe_quantiles_5y=compute_quantile_anchors(pe_5y),
+        pe_quantiles_10y=compute_quantile_anchors(pe_10y),
+        pb_quantiles_10y=compute_quantile_anchors(pb_10y),
         dividend_yield_pct=dividend_yield_pct,
         graham_number=graham_number,
         graham_margin_pct=graham_margin_pct,
@@ -520,36 +737,18 @@ def _score_financial_capital_resilience(
         if valuation.dividend_yield_pct is not None
         else shareholder_return.current_dividend_yield_pct
     )
-    yield_adj = (
-        min(18.0, (div_yield / 4.0) * 15.0) if div_yield is not None and div_yield > 0 else 0.0
+    recent_div_years = (
+        shareholder_return.recent_div_years
+        if shareholder_return.recent_div_years is not None
+        else sum(1 for pt in shareholder_return.series[-5:] if pt.dividend_yuan > 0)
     )
-
-    recent_div_years = sum(1 for pt in shareholder_return.series[-5:] if pt.dividend_yuan > 0)
-    if recent_div_years >= 4:
-        payout_adj = 10.0
-    elif recent_div_years >= 2:
-        payout_adj = 5.0
-    elif shareholder_return.total_dividend_yuan <= 0:
-        payout_adj = -15.0
-    else:
-        payout_adj = 2.0
-
-    roe_adj = 0.0
-    if moat.roe_10y_min_pct is not None:
-        if moat.roe_10y_min_pct >= 10.0:
-            roe_adj = 15.0
-        elif moat.roe_10y_min_pct >= 8.0:
-            roe_adj = 12.0
-        elif moat.roe_10y_min_pct >= 5.0:
-            roe_adj = 5.0
-        elif moat.roe_10y_min_pct < 0:
-            roe_adj = -10.0
-
-    # Net equity dilution uses net_return_yuan < 0 rather than shareholder_return.status because
-    # industrial FCF coverage flags deposit-driven negative bank OCF as false-positive red.
-    dilution_adj = -15.0 if shareholder_return.net_return_yuan < 0 else 0.0
-    raw = clamp_score(50.0 + yield_adj + payout_adj + roe_adj + dilution_adj)
-    return max(25, min(95, raw))
+    return compute_financial_cashflow_resilience_score(
+        dividend_yield_pct=div_yield,
+        recent_div_years=recent_div_years,
+        total_dividend_yuan=shareholder_return.total_dividend_yuan,
+        roe_10y_min_pct=moat.roe_10y_min_pct,
+        net_return_yuan=shareholder_return.net_return_yuan,
+    )
 
 
 def _build_radar_and_bear_cases(
@@ -617,83 +816,29 @@ def _build_radar_and_bear_cases(
         )
         cashflow_quality = clamp_score(cashflow_base + cov_bonus)
 
-    if is_financial:
-        if valuation.pb_percentile_10y is not None and valuation.pe_percentile_10y is not None:
-            pct_anchor: float | None = (
-                0.6 * valuation.pb_percentile_10y + 0.4 * valuation.pe_percentile_10y
-            )
-        elif valuation.pb_percentile_10y is not None:
-            pct_anchor = valuation.pb_percentile_10y
-        else:
-            pct_anchor = valuation.pe_percentile_10y
-    else:
-        pct_anchor = (
-            valuation.pe_percentile_10y
-            if valuation.pe_percentile_10y is not None
-            else valuation.pb_percentile_10y
-        )
-    val_base = max(10.0, 100.0 - pct_anchor) if pct_anchor is not None else 50.0
-    graham_adj = (
-        max(-15.0, min(15.0, valuation.graham_margin_pct * 0.3))
-        if valuation.graham_margin_pct is not None
-        else 0.0
+    valuation_margin = compute_valuation_margin_score(
+        valuation,
+        reverse_dcf,
+        is_financial=is_financial,
     )
-    dcf_adj = 0.0
-    if not is_financial and reverse_dcf.implied_vs_history_gap_pct is not None:
-        dcf_adj = max(-15.0, min(10.0, -reverse_dcf.implied_vs_history_gap_pct * 0.8))
-    valuation_margin = clamp_score(val_base + graham_adj + dcf_adj)
-
-    raw_total = (
-        0.25 * profitability
-        + 0.20 * moat_score
-        + 0.20 * balance_sheet
-        + 0.20 * cashflow_quality
-        + 0.15 * valuation_margin
-        - ct.red_count * 5.0
+    total_score = compute_radar_total_score(
+        profitability=profitability,
+        moat=moat_score,
+        balance_sheet=balance_sheet,
+        cashflow_quality=cashflow_quality,
+        valuation_margin=valuation_margin,
+        red_count=ct.red_count,
     )
-    total_score = clamp_score(raw_total)
-
-    bear_cases: list[str] = []
-    for check in ct.checks:
-        if check.status in {"red", "yellow"}:
-            bear_cases.append(f"[{check.title}] {check.summary}")
-    if (
-        reverse_dcf.implied_vs_history_gap_pct is not None
-        and reverse_dcf.implied_vs_history_gap_pct > 5.0
-    ):
-        bear_cases.append(
-            f"[逆向估值偏乐观] 当前隐含 FCF 增速 {reverse_dcf.implied_fcf_cagr_pct:.2f}% "
-            f"高于历史营收增速 {reverse_dcf.implied_vs_history_gap_pct:.2f} 个百分点。"
-        )
-    elif (
-        not reverse_dcf.solvable
-        and reverse_dcf.base_fcf_yuan is not None
-        and reverse_dcf.base_fcf_yuan <= 0
-    ):
-        bear_cases.append(f"[自由现金流承压] {reverse_dcf.note}")
-    if valuation.pe_percentile_10y is not None and valuation.pe_percentile_10y >= 75.0:
-        bear_cases.append(
-            f"[估值分位偏高] 当前 PE(TTM) 处于近10年 {valuation.pe_percentile_10y:.1f}% 分位，"
-            "安全边际收窄。"
-        )
-    if shareholder_return.status == "red" and (
-        not is_financial or shareholder_return.net_return_yuan < 0
-    ):
-        bear_cases.append(f"[股东回报警示] {shareholder_return.verdict}")
-    if growth.revenue_cagr_3y_pct is not None and growth.revenue_cagr_3y_pct < 0:
-        bear_cases.append(
-            f"[成长性放缓] 近3年营收复合增速为 {growth.revenue_cagr_3y_pct:.2f}%，主业规模收缩。"
-        )
-    if not is_financial and forensics is not None:
-        for finding in forensics.findings:
-            if finding.finding_id in {"investment_reliance", "non_recurring_subsidy"} and (
-                finding.status in {"red", "yellow"}
-            ):
-                bear_cases.append(f"[{finding.title}] {finding.headline}：{finding.detail}")
-    if not bear_cases:
-        bear_cases.append(
-            "当前定量排雷与估值指标未见显著警示，仍需持续跟踪行业竞争格局与资本开支回报。"
-        )
+    bear_cases = refresh_dynamic_bear_cases(
+        (),
+        valuation=valuation,
+        reverse_dcf=reverse_dcf,
+        financial_ct=ct,
+        shareholder_return=shareholder_return,
+        growth=growth,
+        forensics=forensics,
+        is_financial=is_financial,
+    )
 
     scoring_profile: Literal["standard", "financial"] = "financial" if is_financial else "standard"
     dimension_labels = {"cashflow_quality": "资本与分红耐力"} if is_financial else {}

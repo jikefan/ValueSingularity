@@ -21,6 +21,7 @@ export type DiscoveryThemeCard = Schemas['DiscoveryThemeCard']
 export type DiscoveryCandidateBuckets = Schemas['DiscoveryCandidateBuckets']
 export type MarketDiscoveryResponse = Schemas['MarketDiscoveryResponse']
 export type MarketOverview = Schemas['MarketOverview']
+export type QuoteFreshnessMode = NonNullable<MarketOverview['quote_status']>
 export type WatchlistItem = Schemas['WatchlistItem']
 export type WatchlistUpsert = Schemas['WatchlistUpsert']
 export type PlanTier = Schemas['PlanTier']

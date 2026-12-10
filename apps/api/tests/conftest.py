@@ -8,9 +8,17 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from app.adapters.email.smtp import UnconfiguredEmailSender
 from app.adapters.postgres import snapshot as snapshot_adapter
-from app.api.deps import get_db, get_email_sender, get_watchlist_warmup
+from app.adapters.realtime.quote_feed import clear_realtime_feed_caches
+from app.api.deps import (
+    clear_live_quote_feed_singleton,
+    get_db,
+    get_email_sender,
+    get_watchlist_warmup,
+)
 from app.db.base import Base
 from app.main import create_app
+from app.services.market import clear_market_realtime_caches
+from app.services.stock import clear_stock_realtime_caches
 from app.settings import settings
 
 
@@ -23,6 +31,10 @@ def _clear_snapshot_cache_state() -> None:
                 task.cancel()
         loop_tasks.clear()
     snapshot_adapter._SUMMARY_REFRESH_TASKS.clear()
+    clear_realtime_feed_caches()
+    clear_live_quote_feed_singleton()
+    clear_stock_realtime_caches()
+    clear_market_realtime_caches()
 
 
 @pytest.fixture(autouse=True)
@@ -34,6 +46,7 @@ def _isolate_email_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setattr(settings, "smtp_from_email", None)
     monkeypatch.setattr(settings, "auth_require_email_verification", None)
     monkeypatch.setattr(settings, "snapshot_summary_cache_ttl_seconds", 0.0)
+    monkeypatch.setattr(settings, "realtime_enabled", False)
     _clear_snapshot_cache_state()
     yield
     _clear_snapshot_cache_state()

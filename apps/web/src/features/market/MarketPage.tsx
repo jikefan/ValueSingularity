@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Card } from '../../components/ui/Card'
+import { FreshnessBadge } from '../../components/ui/FreshnessBadge'
 import { GlossaryLabel, InfoHint } from '../../components/ui/InfoHint'
 import { Metric } from '../../components/ui/Metric'
 import { ScoreRing } from '../../components/ui/ScoreRing'
@@ -21,9 +22,17 @@ import {
   plainMarketTemperatureTakeaway,
 } from './marketHelpers'
 import { ScreenerSection } from './ScreenerSection'
-import { useMarketOverview } from './useMarketOverview'
+import { useMarketOverview, useRefreshMarketOverview } from './useMarketOverview'
 
-function MarketTemperatureAndIndices({ data }: { data: MarketOverview }) {
+function MarketTemperatureAndIndices({
+  data,
+  onRefresh,
+  isRefreshing,
+}: {
+  data: MarketOverview
+  onRefresh: () => void
+  isRefreshing: boolean
+}) {
   const meta = LEVEL_META[data.temperature.level]
   const plainTakeaway = plainMarketTemperatureTakeaway(data.temperature)
 
@@ -33,9 +42,15 @@ function MarketTemperatureAndIndices({ data }: { data: MarketOverview }) {
         title="市场温度"
         hint="market_temperature"
         extra={
-          <span className="row" style={{ gap: 8 }}>
+          <span className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
             <Tag color={meta.color}>{meta.label}</Tag>
-            <Tag color="gray">{`交易日 ${data.as_of}`}</Tag>
+            <FreshnessBadge
+              status={data.quote_status}
+              asOf={data.as_of}
+              updatedAt={data.quote_updated_at}
+              onRefresh={onRefresh}
+              isRefreshing={isRefreshing}
+            />
             <span className="small muted mono">{fmtDateTime(data.generated_at)}</span>
           </span>
         }
@@ -223,6 +238,8 @@ function IndustryFlowSection({
 
 export function MarketPage() {
   const { data, error, isPending, isFetching, isError, refetch } = useMarketOverview()
+  const { refresh: refreshOverview, isRefreshing: isRefreshingOverview } =
+    useRefreshMarketOverview()
   const { theme } = useThemeMode()
 
   // Unfiltered pool shares cache key with default screener view on mount so only one request fires.
@@ -374,7 +391,11 @@ export function MarketPage() {
           <EmptyBlock title="暂无市场概览数据" hint="请稍后刷新重试。" />
         </Card>
       ) : (
-        <MarketTemperatureAndIndices data={data} />
+        <MarketTemperatureAndIndices
+          data={data}
+          onRefresh={refreshOverview}
+          isRefreshing={isRefreshingOverview}
+        />
       )}
 
       <DiscoveryBoard onQuickFilter={applyDiscoveryQualityFilter} />

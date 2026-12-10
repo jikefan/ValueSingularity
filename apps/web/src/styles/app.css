@@ -688,6 +688,46 @@ p {
   cursor: not-allowed;
 }
 
+.btn-ghost.btn-xs {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+  border-radius: 6px;
+}
+
+.freshness-badge {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.freshness-badge .tag {
+  gap: 6px;
+}
+
+.freshness-beacon {
+  background: var(--signal);
+  box-shadow: 0 0 0 3px var(--signal-soft);
+  animation: freshness-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes freshness-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(0.86);
+  }
+}
+
+.freshness-live-count {
+  white-space: nowrap;
+}
+
 .btn-danger {
   display: inline-flex;
   align-items: center;
@@ -1664,6 +1704,15 @@ p {
 
 .screener-stock-name {
   font-weight: 600;
+}
+
+.screener-price-cell,
+.compare-price-cell {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  line-height: 1.25;
 }
 
 .compare-col-head {

@@ -1594,6 +1594,17 @@
       },
       "DiscoveryStockPick": {
         "properties": {
+          "change_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Pct"
+          },
           "close": {
             "anyOf": [
               {
@@ -3026,6 +3037,56 @@
             "title": "Generated At",
             "type": "string"
           },
+          "live_quote_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Quote Count"
+          },
+          "quote_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Source"
+          },
+          "quote_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "live",
+                  "post_close",
+                  "snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Status"
+          },
+          "quote_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Updated At"
+          },
           "synced_stock_count": {
             "minimum": 0.0,
             "title": "Synced Stock Count",
@@ -3058,6 +3119,18 @@
             "format": "date",
             "title": "As Of",
             "type": "string"
+          },
+          "base_as_of": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base As Of"
           },
           "benchmark_indices": {
             "items": {
@@ -3099,6 +3172,45 @@
             },
             "title": "Indices",
             "type": "array"
+          },
+          "quote_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Source"
+          },
+          "quote_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "live",
+                  "post_close",
+                  "snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Status"
+          },
+          "quote_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Updated At"
           },
           "schema_version": {
             "default": 1,
@@ -3149,6 +3261,20 @@
             "minimum": 0.0,
             "title": "Pe Percentile",
             "type": "number"
+          },
+          "pe_quantiles_10y": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pe Quantiles 10Y"
           },
           "score": {
             "description": "0=冰点，100=过热",
@@ -3650,6 +3776,17 @@
               }
             ],
             "title": "As Of"
+          },
+          "change_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Pct"
           },
           "close": {
             "anyOf": [
@@ -4187,6 +4324,17 @@
             "title": "Net Return Yuan",
             "type": "number"
           },
+          "recent_div_years": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recent Div Years"
+          },
           "series": {
             "items": {
               "$ref": "#/components/schemas/AnnualReturnPoint"
@@ -4646,6 +4794,17 @@
             "title": "As Of",
             "type": "string"
           },
+          "change_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Pct"
+          },
           "close": {
             "anyOf": [
               {
@@ -4906,6 +5065,56 @@
             "title": "Items",
             "type": "array"
           },
+          "live_quote_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Quote Count"
+          },
+          "quote_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Source"
+          },
+          "quote_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "live",
+                  "post_close",
+                  "snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Status"
+          },
+          "quote_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Updated At"
+          },
           "total_synced": {
             "minimum": 0.0,
             "title": "Total Synced",
@@ -4934,6 +5143,18 @@
             "format": "date",
             "title": "As Of",
             "type": "string"
+          },
+          "base_as_of": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base As Of"
           },
           "code": {
             "pattern": "^[0-9]{6}$",
@@ -5047,6 +5268,45 @@
               }
             ],
             "title": "Pledge Ratio Pct"
+          },
+          "quote_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Source"
+          },
+          "quote_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "live",
+                  "post_close",
+                  "snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Status"
+          },
+          "quote_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Updated At"
           },
           "radar": {
             "$ref": "#/components/schemas/RadarScoreSection"
@@ -5532,6 +5792,17 @@
       },
       "ValuationSection": {
         "properties": {
+          "change_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Pct"
+          },
           "close": {
             "anyOf": [
               {
@@ -5617,6 +5888,20 @@
             ],
             "title": "Pb Percentile 10Y"
           },
+          "pb_quantiles_10y": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pb Quantiles 10Y"
+          },
           "pe_percentile_10y": {
             "anyOf": [
               {
@@ -5638,6 +5923,34 @@
               }
             ],
             "title": "Pe Percentile 5Y"
+          },
+          "pe_quantiles_10y": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pe Quantiles 10Y"
+          },
+          "pe_quantiles_5y": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pe Quantiles 5Y"
           },
           "pe_ttm": {
             "anyOf": [
@@ -7030,6 +7343,18 @@
     "/api/market/discovery": {
       "get": {
         "operationId": "market_market_discovery",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "realtime",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Realtime",
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -7040,6 +7365,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Market Discovery",
@@ -7051,6 +7386,28 @@
     "/api/market/overview": {
       "get": {
         "operationId": "market_market_overview",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "realtime",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Realtime",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "refresh_quote",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Refresh Quote",
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -7061,6 +7418,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Market Overview",
@@ -7082,6 +7449,16 @@
               "minLength": 1,
               "title": "Codes",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "realtime",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Realtime",
+              "type": "boolean"
             }
           }
         ],
@@ -7278,6 +7655,16 @@
               "title": "Limit",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "realtime",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Realtime",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -7423,6 +7810,26 @@
               "pattern": "^[0-9]{6}$",
               "title": "Code",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "realtime",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Realtime",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "refresh_quote",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Refresh Quote",
+              "type": "boolean"
             }
           }
         ],

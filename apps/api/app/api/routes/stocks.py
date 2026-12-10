@@ -78,10 +78,11 @@ async def search_stocks(
 async def compare_stocks(
     codes: Annotated[str, Query(min_length=1, max_length=128)],
     service: StockServiceDep,
+    realtime: bool = True,
 ) -> list[StockCompareItem]:
     parsed_codes = _parse_compare_codes(codes)
     try:
-        return await service.compare(parsed_codes)
+        return await service.compare(parsed_codes, realtime=realtime)
     except StockNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -109,6 +110,7 @@ async def screen_stocks(
     sort_by: ScreenerSortField = "total_score",
     sort_dir: ScreenerSortDir = "desc",
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    realtime: bool = True,
 ) -> StockScreenerResponse:
     if industry is not None and "\x00" in industry:
         raise HTTPException(
@@ -132,6 +134,7 @@ async def screen_stocks(
             sort_by=sort_by,
             sort_dir=sort_dir,
             limit=limit,
+            realtime=realtime,
         )
     except DatabaseUnavailableError as exc:
         raise HTTPException(
@@ -163,9 +166,11 @@ async def get_stock(
 async def get_stock_snapshot(
     code: Annotated[str, Path(pattern=r"^[0-9]{6}$")],
     service: StockServiceDep,
+    realtime: bool = True,
+    refresh_quote: bool = False,
 ) -> StockSnapshotPayload:
     try:
-        return await service.snapshot(code)
+        return await service.snapshot(code, realtime=realtime, refresh_quote=refresh_quote)
     except (StockNotFoundError, SnapshotNotReadyError) as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

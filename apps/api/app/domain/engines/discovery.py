@@ -125,6 +125,11 @@ def _make_pick(
         name=snap.name,
         industry_sw1=snap.industry_sw1,
         close=snap.valuation.close,
+        change_pct=(
+            snap.valuation.change_pct
+            if snap.valuation.change_pct is not None
+            else snap.peer_metrics.change_pct
+        ),
         pe_ttm=snap.valuation.pe_ttm,
         pe_percentile_10y=snap.valuation.pe_percentile_10y,
         pb=snap.valuation.pb,

@@ -52,11 +52,39 @@ class PlanTier(StrEnum):
     AI_PLUS = "ai_plus"
 
 
+QuoteFreshnessMode = Literal["live", "post_close", "snapshot"]
+
+
 class IndexQuote(BaseModel):
     code: str
     name: str
     price: FiniteFloat
     change_pct: FiniteFloat = Field(description="涨跌幅，百分数（-1.2 表示 -1.2%）")
+
+
+class LiveQuote(BaseModel):
+    code: str = Field(pattern=_ASCII_STOCK_CODE_PATTERN)
+    exchange: StockExchange
+    price: FiniteFloat = Field(gt=0)
+    prev_close: FiniteFloat | None = None
+    change_pct: FiniteFloat | None = None
+    pe_ttm: FiniteFloat | None = None
+    pb: FiniteFloat | None = None
+    total_mv_yuan: FiniteFloat | None = None
+    turnover_pct: FiniteFloat | None = None
+    quote_time: datetime
+    source: str = "tencent"
+
+
+class MarketLiveQuotesBundle(BaseModel):
+    indices: dict[str, IndexQuote] = Field(default_factory=dict)
+    style_quotes: dict[str, IndexQuote] = Field(default_factory=dict)
+    gold_price_cny: FiniteFloat | None = None
+    gold_prev_close: FiniteFloat | None = None
+    gold_quote_time: datetime | None = None
+    gold_symbol: str | None = None
+    quote_time: datetime
+    source: str = "tencent"
 
 
 class MarketTemperature(BaseModel):
@@ -67,6 +95,7 @@ class MarketTemperature(BaseModel):
     bond_yield: FiniteFloat = Field(description="十年国债收益率，百分数")
     equity_bond_spread: FiniteFloat = Field(description="股债性价比（EP - 国债收益率），百分数")
     comment: str
+    pe_quantiles_10y: list[FiniteFloat] | None = None
 
 
 class IndustryFlow(BaseModel):
@@ -121,6 +150,10 @@ class CrossAssetMacroSnapshot(BaseModel):
 class MarketOverview(BaseModel):
     schema_version: int = 1
     as_of: date
+    base_as_of: date | None = None
+    quote_status: QuoteFreshnessMode | None = None
+    quote_updated_at: datetime | None = None
+    quote_source: str | None = None
     data_source: str = "akshare"
     generated_at: datetime
     indices: list[IndexQuote]
@@ -901,6 +934,7 @@ class ShareholderReturnSection(BaseModel):
     total_fcf_yuan: FiniteFloat | None = None
     fcf_coverage_ratio: FiniteFloat | None = None
     current_dividend_yield_pct: FiniteFloat | None = None
+    recent_div_years: int | None = None
     status: SignalLight
     verdict: str
     series: list[AnnualReturnPoint]
@@ -939,12 +973,16 @@ class ValuationHistoryPoint(BaseModel):
 class ValuationSection(BaseModel):
     latest_trade_date: date | None = None
     close: FiniteFloat | None = None
+    change_pct: FiniteFloat | None = None
     total_mv_yuan: FiniteFloat | None = None
     pe_ttm: FiniteFloat | None = None
     pe_percentile_5y: FiniteFloat | None = None
     pe_percentile_10y: FiniteFloat | None = None
     pb: FiniteFloat | None = None
     pb_percentile_10y: FiniteFloat | None = None
+    pe_quantiles_5y: list[FiniteFloat] | None = None
+    pe_quantiles_10y: list[FiniteFloat] | None = None
+    pb_quantiles_10y: list[FiniteFloat] | None = None
     dividend_yield_pct: FiniteFloat | None = None
     graham_number: FiniteFloat | None = None
     graham_margin_pct: FiniteFloat | None = None
@@ -1090,6 +1128,7 @@ class PeerBenchmarkMetrics(BaseModel):
     industry_sw1: str | None = None
     as_of: date | None = None
     close: FiniteFloat | None = None
+    change_pct: FiniteFloat | None = None
     total_mv_yuan: FiniteFloat | None = None
     pe_ttm: FiniteFloat | None = None
     pe_percentile_10y: FiniteFloat | None = None
@@ -1118,6 +1157,10 @@ class StockSnapshotPayload(BaseModel):
     industry_sw1: str | None = None
     industry_sw2: str | None = None
     as_of: date
+    base_as_of: date | None = None
+    quote_status: QuoteFreshnessMode | None = None
+    quote_updated_at: datetime | None = None
+    quote_source: str | None = None
     generated_at: datetime
     data_source: str = "akshare"
     annual_trends: list[AnnualFinancialTrendPoint]
@@ -1163,6 +1206,7 @@ class StockScreenerItem(BaseModel):
     industry_sw1: str | None = None
     as_of: date
     close: FiniteFloat | None = None
+    change_pct: FiniteFloat | None = None
     total_mv_yuan: FiniteFloat | None = None
     pe_ttm: FiniteFloat | None = None
     pe_percentile_10y: FiniteFloat | None = None
@@ -1189,6 +1233,10 @@ class StockScreenerResponse(BaseModel):
     filtered_count: int = Field(ge=0)
     industries: list[str]
     items: list[StockScreenerItem]
+    quote_status: QuoteFreshnessMode | None = None
+    quote_updated_at: datetime | None = None
+    quote_source: str | None = None
+    live_quote_count: int | None = None
 
 
 DiscoveryThemeId = Literal[
@@ -1204,6 +1252,7 @@ class DiscoveryStockPick(BaseModel):
     name: str
     industry_sw1: str | None = None
     close: FiniteFloat | None = None
+    change_pct: FiniteFloat | None = None
     pe_ttm: FiniteFloat | None = None
     pe_percentile_10y: FiniteFloat | None = None
     pb: FiniteFloat | None = None
@@ -1258,6 +1307,10 @@ class MarketDiscoveryResponse(BaseModel):
     cross_asset: CrossAssetMacroSnapshot | None = None
     themes: list[DiscoveryThemeCard] = Field(default_factory=list)
     candidate_buckets: DiscoveryCandidateBuckets
+    quote_status: QuoteFreshnessMode | None = None
+    quote_updated_at: datetime | None = None
+    quote_source: str | None = None
+    live_quote_count: int | None = None
 
 
 class StockSyncSummary(BaseModel):

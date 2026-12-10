@@ -19,7 +19,13 @@ from app.adapters.postgres.snapshot import (
     cancel_summary_refresh_tasks,
     warmup_snapshot_summary_cache,
 )
-from app.api.deps import close_db_pool
+from app.adapters.realtime.quote_feed import CompositeLiveQuoteFeed
+from app.api.deps import (
+    _get_live_quote_feed_singleton,
+    close_db_pool,
+    get_webhook_notifier,
+)
+from app.api.realtime import RealtimeBackgroundScheduler
 from app.api.router import api_router
 from app.settings import settings
 
@@ -91,9 +97,22 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
             warmup_snapshot_summary_cache(),
             name="warmup-snapshot-summary-cache",
         )
+    scheduler: RealtimeBackgroundScheduler | None = None
+    live_feed: CompositeLiveQuoteFeed | None = None
+    if settings.realtime_enabled:
+        live_feed = _get_live_quote_feed_singleton()
+        scheduler = RealtimeBackgroundScheduler(
+            live_feed,
+            webhook_notifier=get_webhook_notifier(),
+        )
+        scheduler.start()
     try:
         yield
     finally:
+        if scheduler is not None:
+            await scheduler.stop()
+        if live_feed is not None:
+            await live_feed.close()
         if warmup_task is not None and not warmup_task.done():
             warmup_task.cancel()
             with suppress(asyncio.CancelledError):

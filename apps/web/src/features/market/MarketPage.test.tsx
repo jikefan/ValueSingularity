@@ -1551,4 +1551,95 @@ describe('MarketPage', () => {
     expect(within(screenerTable).queryByText('雅戈尔')).not.toBeInTheDocument()
     expect(within(screenerTable).queryByText('招商银行')).not.toBeInTheDocument()
   })
+
+  it('renders live freshness badges, screener change_pct, and refreshes market overview with refresh_quote=true', async () => {
+    const overviewUrls: string[] = []
+    let discoveryFetches = 0
+
+    const liveOverview: MarketOverview = {
+      ...SAMPLE_OVERVIEW,
+      quote_status: 'live',
+      quote_updated_at: '2026-11-18T02:15:30Z',
+      quote_source: 'tencent',
+    }
+    const refreshedOverview: MarketOverview = {
+      ...liveOverview,
+      quote_updated_at: '2026-11-18T02:16:05Z',
+      indices: [
+        { code: '000001', name: '上证指数', price: 3235.1, change_pct: 1.14 },
+        { code: '399001', name: '深证成指', price: 10205.5, change_pct: 1.54 },
+      ],
+    }
+    const liveDiscovery: MarketDiscoveryResponse = {
+      ...SAMPLE_DISCOVERY,
+      quote_status: 'post_close',
+      quote_updated_at: '2026-11-24T07:05:00Z',
+      live_quote_count: 8,
+    }
+    const item0 = SCREENER_ITEMS[0]
+    const item2 = SCREENER_ITEMS[2]
+    if (!item0 || !item2) {
+      throw new Error('Expected screener fixtures')
+    }
+    const liveScreener: StockScreenerResponse = {
+      total_synced: 2,
+      filtered_count: 2,
+      industries: ['食品饮料', '银行'],
+      quote_status: 'live',
+      quote_updated_at: '2026-11-18T02:15:45Z',
+      live_quote_count: 2,
+      items: [
+        { ...item0, change_pct: 2.35 },
+        { ...item2, change_pct: -1.12 },
+      ],
+    }
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = new URL(asRequest(input).url)
+      if (url.pathname === '/api/market/overview') {
+        overviewUrls.push(`${url.pathname}${url.search}`)
+        if (url.searchParams.get('refresh_quote') === 'true') {
+          return Promise.resolve(jsonResponse(refreshedOverview))
+        }
+        return Promise.resolve(jsonResponse(liveOverview))
+      }
+      if (url.pathname === '/api/market/discovery') {
+        discoveryFetches += 1
+        return Promise.resolve(jsonResponse(liveDiscovery))
+      }
+      if (url.pathname === '/api/stocks/screener') {
+        return Promise.resolve(jsonResponse(liveScreener))
+      }
+      return Promise.resolve(jsonResponse({ detail: `Unhandled ${url.pathname}` }, 500))
+    })
+
+    renderMarketPage()
+
+    expect(await screen.findByText('盘中实时 10:15:30')).toBeInTheDocument()
+    expect(overviewUrls[0]).toBe('/api/market/overview')
+
+    const discoveryBoard = screen.getByRole('region', { name: '价值奇点机会挖掘看板' })
+    expect(await within(discoveryBoard).findByText('收盘叠加 2026-11-24')).toBeInTheDocument()
+    expect(within(discoveryBoard).getByText('· 已覆盖 8 只实时价')).toBeInTheDocument()
+
+    const screenerDeck = screen.getByRole('region', { name: '价值击球区精选雷达' })
+    expect(await within(screenerDeck).findByText('盘中实时 10:15:45')).toBeInTheDocument()
+    expect(within(screenerDeck).getByText('· 已覆盖 2 只实时价')).toBeInTheDocument()
+
+    const screenerTable = within(screenerDeck).getByRole('table', { name: '价值筛选结果明细表' })
+    const positiveChg = within(screenerTable).getByText('+2.35%')
+    const negativeChg = within(screenerTable).getByText('-1.12%')
+    expect(positiveChg).toHaveClass('up')
+    expect(negativeChg).toHaveClass('down')
+
+    const initialDiscoveryFetches = discoveryFetches
+    fireEvent.click(screen.getByRole('button', { name: '刷新行情' }))
+
+    expect(await screen.findByText('盘中实时 10:16:05')).toBeInTheDocument()
+    expect(screen.getByText('3,235.10')).toBeInTheDocument()
+    expect(overviewUrls).toContain('/api/market/overview?refresh_quote=true')
+    await waitFor(() => {
+      expect(discoveryFetches).toBeGreaterThan(initialDiscoveryFetches)
+    })
+  })
 })
